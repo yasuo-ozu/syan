@@ -101,11 +101,6 @@ pub(crate) struct CycleErrors {
     /// Some member holds another inside a wrapper that cannot fail (`Option`, `Result`,
     /// `PhantomData`), whose `Infallible` the body has to lift.
     pub infallible: bool,
-    /// The cycle's members, when a bound on one of them must state its error type
-    /// (`Member: Parse<A, Error = U>`): decycle's structural engine keeps such a *bare* member bound
-    /// in the where-clause the body is checked under, where it would otherwise hide the member's
-    /// impl and leave `<Member as Parse<A>>::Error` rigid.
-    pub bind_members: Option<std::collections::HashSet<String>>,
 }
 
 /// The error type of a `#[recurse]` cycle member's `Parse` impl: the [`UnionWith`] fold `U` of its
@@ -350,23 +345,9 @@ pub(crate) trait Adt {
         };
         // A failure the derive raises itself, always a `ParseError`.
         let lift_own = quote!(<#parse_error as ::core::convert::Into<#tp_error_final>>::into);
-        // A field's `Parse` bound; on a bare cycle member, with the cycle's error type stated where
-        // the engine asks for it (see `CycleErrors::bind_members`).
-        let parse_bound = |ty: &Type| -> WherePredicate {
-            let bare_member = |members: &std::collections::HashSet<String>| match ty {
-                Type::Path(TypePath { qself: None, path }) => path
-                    .segments
-                    .last()
-                    .is_some_and(|seg| members.contains(&seg.ident.to_string())),
-                _ => false,
-            };
-            match (&fold, cycle.and_then(|c| c.bind_members.as_ref())) {
-                (Some(_), Some(members)) if bare_member(members) => parse_quote!(
-                    #ty: #trait_path<#tp_atom, Error = #tp_error_final>
-                ),
-                _ => parse_quote!(#ty: #trait_fullpath),
-            }
-        };
+        // A field's `Parse` bound. A bound on a cycle member needs no error type stated: the
+        // backend takes it out of the where-clause, so the member's error resolves through its impl.
+        let parse_bound = |ty: &Type| -> WherePredicate { parse_quote!(#ty: #trait_fullpath) };
         let mut substructs: Vec<ItemStruct> = Vec::new();
 
         let field_phantom: Ident = parse_quote!(_syan_phantom);

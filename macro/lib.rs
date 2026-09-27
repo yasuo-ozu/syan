@@ -258,10 +258,9 @@ pub fn symbol(input: TokenStream1) -> TokenStream1 {
 /// `PhantomData`, `Infallible: Into<U>`. A `#[propagate]`d leaf, the only kind a wrapper can hold
 /// next to a member, also gets `Ei: UnionWith<U>` and `U: UnionWith<Ei>`. Each union's `Output`
 /// converts into both `ParseError<..>` and `U`. So `Punctuated<Leaf, Member>`,
-/// `Punctuated<Member, Leaf>` and `Punctuated<Member, Member>` all work in any member. Under
-/// `#[recurse(structural)]`, whose engine keeps a bound on a member as it is written, that bound is
-/// written `Member: Parse<A, Error = U>`, so a member's error is `U` there too; the default engine
-/// needs no such help.
+/// `Punctuated<Member, Leaf>` and `Punctuated<Member, Member>` all work in any member. A bound on
+/// a member needs no error type stated: the backend takes it out of the where-clause, so a member's
+/// error resolves through its impl to `U`.
 ///
 /// What `U` is at a concrete atom follows from the leaves, and the **first entry of the fold decides
 /// most**:
