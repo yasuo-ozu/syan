@@ -29,11 +29,7 @@
 //! else entirely, and announce rejects a relative path at the definition.
 
 /// See the module docs for why this definition lives here. Re-exported as `syan::parse::Parse`.
-#[decycle::announce::announce(
-    announce = ::syan::__decycle::announce,
-    allow_std_prelude = true,
-    macro_name = __syan_decycle_Parse
-)]
+#[::coinduction::traitdef]
 pub trait Parse<Atom: ::syan::span::Spanned>: ::core::marker::Sized {
     /// Every error must be convertible to the universal one, so a field's failure can become the
     /// enclosing type's failure with no per-field where-predicate. Stating it HERE rather than at
@@ -81,11 +77,7 @@ pub trait Parse<Atom: ::syan::span::Spanned>: ::core::marker::Sized {
 }
 
 /// See the module docs for why this definition lives here. Re-exported as `syan::parse::Unparse`.
-#[decycle::announce::announce(
-    announce = ::syan::__decycle::announce,
-    allow_std_prelude = true,
-    macro_name = __syan_decycle_Unparse
-)]
+#[::coinduction::traitdef]
 pub trait Unparse<Atom> {
     // NOTE: the associated type is spelled in FULL (`<S as Emitter<Atom>>::Error`, not the `S::Error`
     // shorthand). decycle's ranked engine reflects this signature onto a generated twin trait whose
@@ -97,11 +89,7 @@ pub trait Unparse<Atom> {
 }
 
 /// See the module docs for why this definition lives here. Re-exported as `syan::span::Spanned`.
-#[decycle::announce::announce(
-    announce = ::syan::__decycle::announce,
-    allow_std_prelude = true,
-    macro_name = __syan_decycle_Spanned
-)]
+#[::coinduction::traitdef]
 pub trait Spanned {
     type Span: ::syan::span::Span;
 
