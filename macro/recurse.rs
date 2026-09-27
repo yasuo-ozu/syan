@@ -221,35 +221,37 @@ fn build_prelude(routed: &[(&'static str, Path)], syan: &Path) -> Vec<Item> {
 }
 
 // ===========================================================================
-// PORT STATUS — this branch does NOT work yet.
+// PORT STATUS — partly working. `rec_group` passes; `recurse_core` and friends do not.
 //
 // `decycle` is gone: `coinduction` (crates.io 0.2.0) is the only backend, syan computes its own cycle
 // member set (`cycle_members` below), and the module is handed on by emitting `#[coinduction(..)]`
 // rather than by calling a library — `coinduction-macro` is a proc-macro crate, so its expander is
 // not callable.
 //
-// Four things had to change, and all four are settled:
+// Settled:
 //
 // 1. The traits keep their own module (`syan::coinduction_traits`). `#[traitdef]` binds a macro under
-//    the trait's OWN name, which is the same collision `decycle`'s `alter_macro_name` avoided — so a
-//    plain re-export next to `pub use syan_macro::Parse` (the derive) is `E0252`. The natural homes
-//    re-export with a GLOB, which an explicit item shadows, so the trait arrives and the macro does
-//    not.
-// 2. Routed trait paths are BARE. coinduction matches an impl against the names in
+//    the trait's OWN name, the same collision decycle's `alter_macro_name` avoided, so a plain
+//    re-export next to `pub use syan_macro::Parse` (the derive) is E0252. The natural homes re-export
+//    with a GLOB, which an explicit item shadows: the trait arrives, the macro does not.
+// 2. Routed trait paths are BARE. coinduction matches an impl against the names given to
 //    `#[coinduction(..)]` and invokes the muncher at the impl's own trait path, so both have to be the
-//    single segment the prelude binds.
-// 3. The prelude is unconditional, since every generated impl now spells its trait bare whether or
-//    not its type is on a cycle.
-// 4. `cycle_members` peels wrappers: the derive writes `Box<Expr<S>>: Parse<A>`, where the edge is the
+//    single segment the prelude binds. The prelude is therefore unconditional.
+// 3. `cycle_members` peels wrappers: the derive writes `Box<Expr<S>>: Parse<A>`, where the edge is the
 //    ARGUMENT, not the head.
+// 4. A wrapped cyclic bound is carried by a `#[traitdef]` RULE on the trait (see
+//    `coinduction_traits.rs`), not by teaching the derive to pre-peel. Two things about the spelling
+//    were load-bearing and are worth not rediscovering: the constraint names the trait argument as the
+//    matched IMPL spells it (`Parse<__SyanMacro_Atom>`, the derive's own parameter) — the trait's own
+//    parameter name does not resolve there, and `Parse<_>` is rejected; and no `#[typedef]` and no
+//    macro import are needed for the wrapper itself once the rule is right.
 //
-// The remaining blocker is in the same place as (4) but on the other side. coinduction reads a bound's
-// subject verbatim (`solver.rs`, `next_step.rs`: `bounded_ty.clone()`) and never peels it, so
-// `Box<Expr<S>>: Parse<A>` makes it look for a `Box` macro: "cannot find macro `Box` in this scope".
-// decycle peeled the wrapper itself; coinduction expects the caller to have done it. So the derive has
-// to emit the cycle edge on the participant directly — `Expr<S>: Parse<A>` — which is what PR #9's
-// `reduce_group_bounds` already does for `Group<T, ..>`, generalised to every wrapper. That is the
-// next step, and it lives in `macro/attribute/adt.rs`, not here.
+// What remains: coinduction resolves EVERY bound subject as a macro, so a leaf the derive writes a
+// bound for fails with "cannot find macro `Integer` in this scope". Its own spec answers this — type
+// definitions belong in modules marked `#[typedef(Trait, ..)]`, which generates that macro and
+// re-exports it under the type's name, so a consumer's existing `use syan::literal::Integer;` keeps
+// working unchanged. So the next step is annotating syan's type-defining modules (`literal`, `symbol`,
+// `nested/*`, `span`, the sources) with `#[typedef(..)]`. Mechanical, but wide.
 // ===========================================================================
 
 /// Emit the module — through decycle when a cycle member derives a routed trait, verbatim otherwise

@@ -29,7 +29,19 @@
 //! else entirely, and announce rejects a relative path at the definition.
 
 /// See the module docs for why this definition lives here. Re-exported as `syan::parse::Parse`.
-#[::coinduction::traitdef]
+#[::coinduction::traitdef(
+    // A cycle edge is usually WRAPPED: the derive writes one bound per field, so a recursive field
+    // gives `Box<Expr<S>>: Parse<..>`, not `Expr<S>: Parse<..>`. coinduction only contracts a
+    // predicate whose subject is a cycle participant, so each wrapper syan can put on a field has to
+    // say which argument carries the edge.
+    //
+    // The bound is spelled with the derive's own atom parameter, because a rule's constraints are
+    // pasted into the scope of the impl that matched — `Parse<Atom>` (the trait's own parameter name)
+    // does not resolve there, and `Parse<_>` is not accepted.
+    (Box<$T:ty>) => { $T: Parse<__SyanMacro_Atom> },
+    (Vec<$T:ty>) => { $T: Parse<__SyanMacro_Atom> },
+    (Option<$T:ty>) => { $T: Parse<__SyanMacro_Atom> },
+)]
 pub trait Parse<Atom: ::syan::span::Spanned>: ::core::marker::Sized {
     /// Every error must be convertible to the universal one, so a field's failure can become the
     /// enclosing type's failure with no per-field where-predicate. Stating it HERE rather than at
@@ -77,7 +89,11 @@ pub trait Parse<Atom: ::syan::span::Spanned>: ::core::marker::Sized {
 }
 
 /// See the module docs for why this definition lives here. Re-exported as `syan::parse::Unparse`.
-#[::coinduction::traitdef]
+#[::coinduction::traitdef(
+    (Box<$T:ty>) => { $T: Unparse<__SyanMacro_Atom> },
+    (Vec<$T:ty>) => { $T: Unparse<__SyanMacro_Atom> },
+    (Option<$T:ty>) => { $T: Unparse<__SyanMacro_Atom> },
+)]
 pub trait Unparse<Atom> {
     // NOTE: the associated type is spelled in FULL (`<S as Emitter<Atom>>::Error`, not the `S::Error`
     // shorthand). decycle's ranked engine reflects this signature onto a generated twin trait whose
@@ -89,7 +105,11 @@ pub trait Unparse<Atom> {
 }
 
 /// See the module docs for why this definition lives here. Re-exported as `syan::span::Spanned`.
-#[::coinduction::traitdef]
+#[::coinduction::traitdef(
+    (Box<$T:ty>) => { $T: Spanned },
+    (Vec<$T:ty>) => { $T: Spanned },
+    (Option<$T:ty>) => { $T: Spanned },
+)]
 pub trait Spanned {
     type Span: ::syan::span::Span;
 
