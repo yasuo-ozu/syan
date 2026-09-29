@@ -246,12 +246,31 @@ fn build_prelude(routed: &[(&'static str, Path)], syan: &Path) -> Vec<Item> {
 //    parameter name does not resolve there, and `Parse<_>` is rejected; and no `#[typedef]` and no
 //    macro import are needed for the wrapper itself once the rule is right.
 //
-// What remains: coinduction resolves EVERY bound subject as a macro, so a leaf the derive writes a
-// bound for fails with "cannot find macro `Integer` in this scope". Its own spec answers this — type
-// definitions belong in modules marked `#[typedef(Trait, ..)]`, which generates that macro and
-// re-exports it under the type's name, so a consumer's existing `use syan::literal::Integer;` keeps
-// working unchanged. So the next step is annotating syan's type-defining modules (`literal`, `symbol`,
-// `nested/*`, `span`, the sources) with `#[typedef(..)]`. Mechanical, but wide.
+// What remains — three blockers, in order of severity. All reproduced; none is a configuration
+// mistake on syan's side.
+//
+// A. **A type macro cannot be a bound subject.** The derive writes `Token![S => ;]: Parse<A>` for
+//    every punctuation field, and coinduction's muncher cannot match it: "no rules expected `!` ...
+//    while trying to match `:`". Reproduced with a BARE `#[traitdef]` and no rules at all, so it is
+//    coinduction's own matcher. `Token!`/`Symbol!` are pervasive in syan grammars, so this alone
+//    stops the port.
+//
+// B. **Every bound subject needs a rule or a `#[typedef]` registration**, or coinduction goes looking
+//    for a macro named after it ("cannot find macro `Integer` in this scope"). The derive emits one
+//    bound per field, so that set is "every field type in every AST" — syan's own leaves, std types
+//    (`PhantomData`, arrays, tuples), and, unboundedly, every leaf type a CONSUMER defines. syan
+//    cannot declare rules for the last group. A catch-all `($T:ty) => { }` is not a way out: rules
+//    take precedence over participant detection, so it shadows the cycle types and nothing is
+//    contracted.
+//
+// C. **`#[typedef]` needs the impl beside the definition.** Verified both ways: with the impl in
+//    another module no macro is generated and the leaf still fails; co-located, it works. syan splits
+//    them on purpose — `literal.rs` defines `Integer` while `literal/parse_text_impl.rs` and
+//    `source/proc_macro2.rs` implement it per atom family — so this is a `core` restructuring, not an
+//    annotation.
+//
+// What DOES work is worth keeping: `rec_group` passes, so a group-bearing cycle with no `Token!` is
+// carried end to end by the wrapper rules above.
 // ===========================================================================
 
 /// Emit the module — through decycle when a cycle member derives a routed trait, verbatim otherwise
