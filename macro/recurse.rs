@@ -47,6 +47,16 @@ const STRUCTURAL_DERIVES: &[&str] = &["Parse", "Unparse", "Spanned"];
 // ===========================================================================================
 
 pub fn recurse(attr: TokenStream1, input: TokenStream1, nonce: u64) -> TokenStream1 {
+    // No arguments: `structural` selected decycle's second engine, and decycle is gone with it.
+    if let Some(first) = TokenStream::from(attr).into_iter().next() {
+        return syn::Error::new(
+            first.span(),
+            "`#[recurse]` takes no arguments (`structural` selected decycle's other engine, which \
+             this backend does not have)",
+        )
+        .to_compile_error()
+        .into();
+    }
     let module: ItemMod = match syn::parse(input) {
         Ok(m) => m,
         Err(e) => return e.to_compile_error().into(),
@@ -121,8 +131,6 @@ struct Derived {
     trait_name: &'static str,
     /// Indices into [`Expansion::items`] of the trait impls this derive produced.
     impls: Vec<usize>,
-    /// The `#[group]` substructs it introduced.
-    substructs: Vec<String>,
 }
 
 /// What the expansion pass produces, threaded through the reshaping passes that follow.
@@ -136,9 +144,6 @@ struct Expansion {
     used_traits: HashSet<&'static str>,
     /// `(trait name, index into `items`)` for every impl on a cycle. Ditto.
     contracted: Vec<(&'static str, usize)>,
-    /// The `#[group]` substructs belonging to cycle members: they carry the cycle through a group, so
-    /// they are cycle members too even though no derive named them. Ditto.
-    substructs: Vec<Ident>,
 }
 
 /// Expand **every** structural derive in the module — cycle member or not.
@@ -157,7 +162,6 @@ fn expand_items(
     nonce: u64,
 ) -> Expansion {
     let mut ex = Expansion {
-        substructs: Vec::new(),
         items: Vec::new(),
         derived: Vec::new(),
         used_traits: HashSet::new(),
@@ -190,7 +194,6 @@ fn expand_items(
                     .filter(|(_, it)| matches!(it, Item::Impl(im) if im.trait_.is_some()))
                     .map(|(i, _)| base + i)
                     .collect(),
-                substructs: substruct_idents(&generated),
             });
             ex.items.extend(generated);
         }
@@ -199,34 +202,25 @@ fn expand_items(
 }
 
 impl Expansion {
-    /// Decide which of the expanded impls decycle has to contract.
+    /// Which traits the backend has to be told about, and which impls sit on a cycle.
     ///
-    /// A `#[group]` **substruct** of a cycle member joins the cycle set here: the member reaches its
-    /// recursive children through it, so the member's `Substruct: Parse<Atom>` bound is a genuine
-    /// cyclic bound with a bare, module-local head — exactly what decycle can rank. (The group wrapper
-    /// bound `FieldTy: GroupShape<Atom>` mentions no content type and never names a routed trait, so
-    /// decycle ignores it entirely.)
+    /// A `#[group]` substruct needs no mention here. decycle consumed syan's graph as the authority
+    /// on participants, so a substruct — which the owner's own bounds never name, its
+    /// `FieldTy: GroupShape<Atom>` holder bound mentioning no content type — had to be added to that
+    /// graph by hand. coinduction reads the module itself, substruct impls included, so a cycle
+    /// through a group is found without syan announcing it. `zz_group_cycle` pins that.
     fn select_cycle_members(&mut self, cycles: &HashSet<Ident>) {
         let mut used_traits = HashSet::new();
         let mut contracted = Vec::new();
-        let mut substructs: Vec<Ident> = Vec::new();
         for d in &self.derived {
             if !cycles.iter().any(|n| *n == d.owner) {
                 continue;
             }
             used_traits.insert(d.trait_name);
-            substructs.extend(
-                d.substructs
-                    .iter()
-                    .map(|n| Ident::new(n, Span::call_site())),
-            );
             contracted.extend(d.impls.iter().map(|&pos| (d.trait_name, pos)));
         }
         self.used_traits = used_traits;
         self.contracted = contracted;
-        // A `#[group]` substruct exists only in the derive's output, so it can only be recorded now.
-        // It carries the cycle through the group, and the backend sees its bound like any other.
-        self.substructs = substructs;
     }
 
     /// Give every `Parse` impl of a cycle the cycle's own error type, the `UnionWith` fold of its
@@ -533,8 +527,9 @@ fn build_prelude(routed: &[(&'static str, Path)], syan: &Path) -> Vec<Item> {
 //    `parse_text_impl.rs` implement it per atom family — so this is a restructuring, not an
 //    annotation.
 //
-// What DOES work is worth keeping: `rec_group` passes, so a group-bearing cycle with no `Token!` is
-// carried end to end by the wrapper rules above.
+// What DOES work: 9 of the 21 test targets that use `#[recurse]` pass, including
+// `recurse_group_cycle`, which carries a cycle through a `#[group]` substruct end to end.
+// `recurse_structural` asks for `structural` on purpose; the other failures are all (A) or (B).
 // ===========================================================================
 
 /// Emit the module — through decycle when a cycle member derives a routed trait, verbatim otherwise
@@ -862,17 +857,6 @@ fn expand_routed(
         ),
     };
     file.items
-}
-
-/// The idents of the `#[group]` substruct definitions a derive emitted.
-fn substruct_idents(items: &[Item]) -> Vec<String> {
-    items
-        .iter()
-        .filter_map(|it| match it {
-            Item::Struct(s) => Some(s.ident.to_string()),
-            _ => None,
-        })
-        .collect()
 }
 
 // ===========================================================================

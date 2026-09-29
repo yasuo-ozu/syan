@@ -328,14 +328,13 @@ mod problem3_pub_crate {
     }
 }
 
-/// The only argument `#[recurse]` accepts is `structural` (choosing decycle's unroll engine over
-/// the default ranked one). The former `limit = N` was removed — depth is not a compile-time
-/// parameter any more. Anything else is a clean compile error naming what IS allowed, not a
-/// proc-macro panic.
+/// `#[recurse]` takes no arguments. The former `limit = N` was removed (depth is not a compile-time
+/// parameter any more), and so was `structural`, which chose decycle's other engine. Any argument is
+/// a clean compile error at the argument, not a proc-macro panic.
 #[subcrate(
     ::syan,
     ::visiting,
-    should_error = "`#[recurse]` takes no arguments, or the single argument `structural` (the `limit = N` argument was removed)",
+    should_error = "`#[recurse]` takes no arguments (`structural` selected decycle's other engine, which this backend does not have)",
     should_spanned = "limit",
     error_count = 1
 )]
