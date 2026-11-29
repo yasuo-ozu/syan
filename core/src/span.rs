@@ -35,7 +35,7 @@ where
     }
 }
 
-// Defined (and `#[decycle]`-annotated) in `crate::decycle_traits` — see that module's docs.
+// Defined (and announced for `#[decycle] use`) in `crate::decycle_traits` — see that module's docs.
 pub use crate::decycle_traits::Spanned;
 
 impl<T: Spanned> Spanned for &'_ T {

@@ -159,7 +159,7 @@ struct Expansion {
 /// Expand **every** structural derive in the module — cycle member or not.
 ///
 /// Expanding all of them is what lets the module drop its `Parse`/`Unparse` *derive* imports
-/// entirely, which it must: the derive and the alter macro decycle's ping-pong needs both live in the
+/// entirely, which it must: the derive and the trampoline decycle's ping-pong needs both live in the
 /// macro namespace under the same name, and only one binding per name can exist there.
 ///
 /// This pass is **cycle-independent by construction**: a derive expands to the same impl whether or
@@ -250,15 +250,15 @@ impl Expansion {
 fn build_prelude(ex: &Expansion, routed: &[(&'static str, Path)], syan: &Path) -> Vec<Item> {
     let mut prelude = Vec::new();
     // Bind the two namespaces separately (see `syan::decycle_traits`): the trait itself comes from
-    // the collision-free `decycle_traits` re-export, the alter macro decycle's ping-pong invokes
-    // comes from its own `#[macro_export]`ed name. Binding both under the plain name `Parse` is what
-    // lets the reshaped impls spell the trait as a single segment.
+    // the collision-free `decycle_traits` re-export, the announce trampoline decycle's ping-pong
+    // invokes comes from its own `macro_name` beside it. Binding both under the plain name `Parse` is
+    // what lets the reshaped impls spell the trait as a single segment.
     for (name, _) in routed {
         if !ex.used_traits.contains(name) {
             continue;
         }
         let bare = bare_ident(name);
-        let alter = Ident::new(&format!("__syan_decycle_{name}"), Span::call_site());
+        let trampoline = Ident::new(&format!("__syan_decycle_{name}"), Span::call_site());
         prelude.push(syn::parse_quote! {
             #[allow(unused_imports)]
             use #syan::decycle_traits::#bare;
@@ -266,7 +266,7 @@ fn build_prelude(ex: &Expansion, routed: &[(&'static str, Path)], syan: &Path) -
         prelude.push(syn::parse_quote! {
             #[decycle]
             #[allow(unused_imports)]
-            use #syan::#alter as #bare;
+            use #syan::decycle_traits::#trampoline as #bare;
         });
     }
     prelude
@@ -340,7 +340,7 @@ fn adt_parts(item: &Item) -> Option<(&Ident, &[syn::Attribute])> {
 
 /// Drop `Parse`/`Unparse` from the module's own `use` items.
 ///
-/// Inside a `#[recurse]` module those names must bind, in the macro namespace, the **alter macro**
+/// Inside a `#[recurse]` module those names must bind, in the macro namespace, the **trampoline**
 /// decycle's ping-pong invokes — and a name can hold only one macro-namespace binding, so a
 /// user-written `use syan::parse::Parse;` (which brings in the *derive* under that name) would be a
 /// hard `E0252`. It is also no longer needed: `#[recurse]` expands every structural derive in the
