@@ -1,7 +1,7 @@
 pub use syan_macro::Parse;
 
-// The trait itself is defined (and `#[decycle]`-annotated) in `crate::decycle_traits` — see that
-// module's docs: its alter macro would otherwise collide with the derive re-export just above.
+// The trait itself is defined (and announced for `#[decycle] use`) in `crate::decycle_traits` — see
+// that module's docs: its trampoline would otherwise collide with the derive re-export just above.
 pub use crate::decycle_traits::Parse;
 
 impl<Atom: crate::span::Spanned, Item> Parse<Atom> for Box<Item>

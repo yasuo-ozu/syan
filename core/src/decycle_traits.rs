@@ -4,34 +4,35 @@
 //! # Why they live here and not next to their derives
 //!
 //! `#[recurse]` hands its module to `decycle`'s `process_module`, which reaches a trait defined in
-//! another crate through a `#[decycle] use <path>;` item. That item works by invoking an *alter
-//! macro* — a `macro_rules!` carrying the trait's own definition — that must be reachable under a
-//! name the module can bind. If that macro were named `Parse` (decycle's default) it would land in
-//! the same module as `pub use syan_macro::Parse` — the **derive** — and the two would collide in the
-//! macro namespace (`E0252: the name Parse is defined multiple times`).
+//! another crate through a `#[decycle] use <path>;` item. That item works by invoking the trait's
+//! [announce](https://docs.rs/announce) *trampoline* — a `macro_rules!` carrying the trait's own
+//! definition — under the name the `use` binds. If that macro were named `Parse` (announce's
+//! default) it would land in the same module as `pub use syan_macro::Parse` — the **derive** — and
+//! the two would collide in the macro namespace (`E0252: the name Parse is defined multiple times`).
 //!
-//! So each trait is defined *here*, with `alter_macro_name` giving its alter macro a distinct,
-//! `#[macro_export]`ed name (`__syan_decycle_Parse`, …, reachable as `::syan::__syan_decycle_Parse`),
-//! and this module re-exports **only the trait** (type namespace). `parse::parse`, `parse::unparse`
-//! and `span` then re-export the trait from here *and* the derive from `syan_macro` with no
-//! collision, so `syan::parse::Parse` stays both a trait and a derive exactly as before. The
-//! generated `#[recurse]` module binds the two namespaces separately:
+//! So each trait is defined *here* and announced with `macro_name` giving its trampoline a distinct
+//! name (`__syan_decycle_Parse`, …, reachable as `::syan::decycle_traits::__syan_decycle_Parse`),
+//! and the rest of the crate re-exports **only the trait** (type namespace) from here.
+//! `parse::parse`, `parse::unparse` and `span` then re-export the trait from here *and* the derive
+//! from `syan_macro` with no collision, so `syan::parse::Parse` stays both a trait and a derive
+//! exactly as before. The generated `#[recurse]` module binds the two namespaces separately:
 //!
 //! ```ignore
-//! use ::syan::decycle_traits::Parse;                    // the trait   (type namespace)
-//! #[decycle] use ::syan::__syan_decycle_Parse as Parse; // alter macro (macro namespace)
+//! use ::syan::decycle_traits::Parse;                                     // the trait  (type namespace)
+//! #[decycle] use ::syan::decycle_traits::__syan_decycle_Parse as Parse;  // trampoline (macro namespace)
 //! ```
 //!
-//! Every path inside these definitions must be **absolute** (`::syan::…`, `::core::…`): the
-//! definition tokens are replayed inside the *consumer* crate, where `crate::`/`super::` would point
-//! somewhere else entirely. `allowed_paths` tells decycle's type-leaker that those roots are already
-//! globally reachable, so nothing needs interning (and no `marker` type is required).
+//! The attribute is what `#[decycle]` on a trait expands to (`announce = ::syan::__decycle::announce`,
+//! `allow_std_prelude = true`), plus the `macro_name`, which `#[decycle]` has no option for. Every
+//! path inside these definitions must be **absolute** (`::syan::…`, `::core::…`): the definition
+//! tokens are replayed inside the *consumer* crate, where `crate::`/`super::` would point somewhere
+//! else entirely, and announce rejects a relative path at the definition.
 
 /// See the module docs for why this definition lives here. Re-exported as `syan::parse::Parse`.
-#[decycle::decycle(
-    decycle = ::syan::__decycle,
-    allowed_paths = [::syan, ::core, ::std],
-    alter_macro_name = __syan_decycle_Parse
+#[decycle::announce::announce(
+    announce = ::syan::__decycle::announce,
+    allow_std_prelude = true,
+    macro_name = __syan_decycle_Parse
 )]
 pub trait Parse<Atom: ::syan::span::Spanned>: ::core::marker::Sized {
     /// Every error must be convertible to the universal one, so a field's failure can become the
@@ -80,10 +81,10 @@ pub trait Parse<Atom: ::syan::span::Spanned>: ::core::marker::Sized {
 }
 
 /// See the module docs for why this definition lives here. Re-exported as `syan::parse::Unparse`.
-#[decycle::decycle(
-    decycle = ::syan::__decycle,
-    allowed_paths = [::syan, ::core, ::std],
-    alter_macro_name = __syan_decycle_Unparse
+#[decycle::announce::announce(
+    announce = ::syan::__decycle::announce,
+    allow_std_prelude = true,
+    macro_name = __syan_decycle_Unparse
 )]
 pub trait Unparse<Atom> {
     // NOTE: the associated type is spelled in FULL (`<S as Emitter<Atom>>::Error`, not the `S::Error`
@@ -96,10 +97,10 @@ pub trait Unparse<Atom> {
 }
 
 /// See the module docs for why this definition lives here. Re-exported as `syan::span::Spanned`.
-#[decycle::decycle(
-    decycle = ::syan::__decycle,
-    allowed_paths = [::syan, ::core, ::std],
-    alter_macro_name = __syan_decycle_Spanned
+#[decycle::announce::announce(
+    announce = ::syan::__decycle::announce,
+    allow_std_prelude = true,
+    macro_name = __syan_decycle_Spanned
 )]
 pub trait Spanned {
     type Span: ::syan::span::Span;

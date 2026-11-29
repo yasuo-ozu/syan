@@ -22,8 +22,8 @@
 //! (`ranked::nesting`).
 //!
 //! The user's types stay exactly as written — genuine natural recursive enums/structs, one type at all
-//! depths — so `#[derive(Ast)]`, `visitor!(…)`, `Debug`, user `impl`s and every other non-structural
-//! derive are untouched, and a `visitor!` over a `#[recurse]` cycle is an ordinary acyclic visitor.
+//! depths — so `#[derive(Visiting)]`, `define_visit!(…)`, `Debug`, user `impl`s and every other non-structural
+//! derive are untouched, and a `define_visit!` over a `#[recurse]` cycle is an ordinary acyclic visitor.
 
 use decycle::analysis::EdgeKind;
 use decycle::safegraph::VecGraph;
@@ -159,7 +159,7 @@ struct Expansion {
 /// Expand **every** structural derive in the module — cycle member or not.
 ///
 /// Expanding all of them is what lets the module drop its `Parse`/`Unparse` *derive* imports
-/// entirely, which it must: the derive and the alter macro decycle's ping-pong needs both live in the
+/// entirely, which it must: the derive and the trampoline decycle's ping-pong needs both live in the
 /// macro namespace under the same name, and only one binding per name can exist there.
 ///
 /// This pass is **cycle-independent by construction**: a derive expands to the same impl whether or
@@ -250,15 +250,15 @@ impl Expansion {
 fn build_prelude(ex: &Expansion, routed: &[(&'static str, Path)], syan: &Path) -> Vec<Item> {
     let mut prelude = Vec::new();
     // Bind the two namespaces separately (see `syan::decycle_traits`): the trait itself comes from
-    // the collision-free `decycle_traits` re-export, the alter macro decycle's ping-pong invokes
-    // comes from its own `#[macro_export]`ed name. Binding both under the plain name `Parse` is what
-    // lets the reshaped impls spell the trait as a single segment.
+    // the collision-free `decycle_traits` re-export, the announce trampoline decycle's ping-pong
+    // invokes comes from its own `macro_name` beside it. Binding both under the plain name `Parse` is
+    // what lets the reshaped impls spell the trait as a single segment.
     for (name, _) in routed {
         if !ex.used_traits.contains(name) {
             continue;
         }
         let bare = bare_ident(name);
-        let alter = Ident::new(&format!("__syan_decycle_{name}"), Span::call_site());
+        let trampoline = Ident::new(&format!("__syan_decycle_{name}"), Span::call_site());
         prelude.push(syn::parse_quote! {
             #[allow(unused_imports)]
             use #syan::decycle_traits::#bare;
@@ -266,14 +266,14 @@ fn build_prelude(ex: &Expansion, routed: &[(&'static str, Path)], syan: &Path) -
         prelude.push(syn::parse_quote! {
             #[decycle]
             #[allow(unused_imports)]
-            use #syan::#alter as #bare;
+            use #syan::decycle_traits::#trampoline as #bare;
         });
     }
     prelude
 }
 
 /// Emit the module — through decycle when a cycle member derives a routed trait, verbatim otherwise
-/// (an `Ast`-only cycle has no obligation to break).
+/// (an `Visiting`-only cycle has no obligation to break).
 fn emit(
     module: ItemMod,
     prelude: Vec<Item>,
@@ -340,7 +340,7 @@ fn adt_parts(item: &Item) -> Option<(&Ident, &[syn::Attribute])> {
 
 /// Drop `Parse`/`Unparse` from the module's own `use` items.
 ///
-/// Inside a `#[recurse]` module those names must bind, in the macro namespace, the **alter macro**
+/// Inside a `#[recurse]` module those names must bind, in the macro namespace, the **trampoline**
 /// decycle's ping-pong invokes — and a name can hold only one macro-namespace binding, so a
 /// user-written `use syan::parse::Parse;` (which brings in the *derive* under that name) would be a
 /// hard `E0252`. It is also no longer needed: `#[recurse]` expands every structural derive in the
@@ -444,7 +444,7 @@ fn strip_structural_derives(attrs: &[syn::Attribute]) -> Vec<syn::Attribute> {
 
 /// The helper attributes the structural derives register. Once those derives are gone from the natural
 /// type, an unconsumed helper is a hard "cannot find attribute" error — so they are stripped. The
-/// visitor markers `#[subast]`/`#[seq]`/`#[opt]` are NOT in this list: `#[derive(Ast)]` stays on the
+/// visitor markers `#[visiting]`/`#[seq]`/`#[opt]` are NOT in this list: `#[derive(Visiting)]` stays on the
 /// natural type and consumes them.
 fn is_structural_helper(attr: &syn::Attribute) -> bool {
     ["group", "joint", "alone", "default"]
@@ -464,7 +464,7 @@ fn strip_field_helper_attrs(fields: &mut Fields) {
 
 /// The public **natural** form of a cycle type: the user's item verbatim, minus the structural derives
 /// (which `#[recurse]` expands itself, and whose output decycle then contracts) and minus their now
-/// unconsumed helper attributes. Everything else — `Ast`, `Debug`, `Default`, `#[subast]`, `#[seq]`,
+/// unconsumed helper attributes. Everything else — `Visiting`, `Debug`, `Default`, `#[visiting]`, `#[seq]`,
 /// docs, generics, `where`-clauses — is preserved exactly, which is what makes the public API a plain
 /// recursive type.
 fn make_natural_item(item: &Item) -> Item {
