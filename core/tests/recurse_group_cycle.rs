@@ -7,6 +7,7 @@
 //! other group-and-recurse test fails earlier on an unrelated blocker.
 //!
 //! Deliberately leaf-free: no literal and no `Token!`, so it isolates the substruct question.
+#![allow(dead_code)] // the group holder is parsed, never read
 
 #[syan::parse::recurse]
 mod tree {

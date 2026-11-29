@@ -1,5 +1,5 @@
-//! The **`#[decycle]`-annotated definitions** of the three traits a `#[recurse]` cycle needs its
-//! obligations broken for: [`Parse`], [`Unparse`] and [`Spanned`].
+//! The **`#[traitdef]` definitions** of the three traits a `#[recurse]` cycle needs its obligations
+//! broken for: [`Parse`](trait@Parse), [`Unparse`](trait@Unparse) and [`Spanned`](trait@Spanned).
 //!
 //! # Why they live here and not next to their derives
 //!
