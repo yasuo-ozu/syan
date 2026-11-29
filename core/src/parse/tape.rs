@@ -3,8 +3,9 @@
 //! Every [`ParseStream`](super::ParseStream) must supply the checkpoint trio
 //! (`checkpoint_raw`/`rollback_raw`/`commit_raw`), because that is what
 //! [`ParseStream::dup`](super::ParseStream::dup) is built from. An iterator cannot rewind, so
-//! something has to remember what it produced. [`Tape`] is that something, and it is what both of
-//! syan's built-in sources delegate to.
+//! something has to remember what it produced. [`Tape`] is that something, and every one of syan's
+//! built-in sources delegates to it. [`source::iter`](crate::source::iter) is little more than a
+//! `Tape` around the caller's own iterator.
 //!
 //! The state is an iterator plus three buffers:
 //!
