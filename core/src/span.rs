@@ -1,6 +1,9 @@
 //! Source positions: the [`Span`] trait, the [`Spanned`] trait for values that carry one, and
 //! [`WithSpan`] for attaching one to a value that has none of its own.
 
+// `Parse` and `Unparse` also arrive through the `coinduction_traits` glob re-export below; this
+// private import shadows them on purpose, so `syan::span` re-exports `Spanned` alone.
+#[allow(hidden_glob_reexports)]
 use crate::parse::{IntoParseStream, Parse, ParseStream, Unparse};
 use newer_type::{implement, traits};
 pub use syan_macro::Spanned;
@@ -35,8 +38,11 @@ where
     }
 }
 
-// Defined (and announced for `#[decycle] use`) in `crate::decycle_traits` — see that module's docs.
-pub use crate::decycle_traits::Spanned;
+// Defined (and `#[decycle]`-annotated) in `crate::coinduction_traits` — see that module's docs.
+// A glob, not a named import: `#[traitdef]` binds a macro under the trait's own
+// name, and the explicit `pub use syan_macro::Spanned` above must keep that namespace.
+// An explicit item shadows a glob, so this brings the trait and drops the macro.
+pub use crate::coinduction_traits::*;
 
 impl<T: Spanned> Spanned for &'_ T {
     type Span = T::Span;

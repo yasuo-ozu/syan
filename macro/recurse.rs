@@ -25,21 +25,13 @@
 //! depths — so `#[derive(Visiting)]`, `define_visit!(…)`, `Debug`, user `impl`s and every other non-structural
 //! derive are untouched, and a `define_visit!` over a `#[recurse]` cycle is an ordinary acyclic visitor.
 
-use decycle::analysis::EdgeKind;
-use decycle::safegraph::VecGraph;
 use proc_macro::TokenStream as TokenStream1;
 use proc_macro2::{Ident, Span, TokenStream};
 use proc_macro_error::{abort, set_dummy};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use syn::punctuated::Punctuated;
-use syn::{DeriveInput, Field, Fields, Item, ItemMod, Path, Token};
+use syn::{DeriveInput, Field, Fields, Item, ItemMod, Path, Token, Type};
 use template_quote::quote;
-
-/// How many ranks decycle unrolls before its floor. The rank ladder here only has to *discharge the
-/// obligation* — the recursion itself always re-enters through the public, un-ranked delegating impl
-/// (bodies call the qualified trait path), so the floor is not on the hot path and the depth is not a
-/// ceiling. A small number keeps the generated code small.
-const DECYCLE_RECURSE_LEVEL: usize = 2;
 
 /// The three structural derives `#[recurse]` takes over from the ordinary derive machinery.
 const STRUCTURAL_DERIVES: &[&str] = &["Parse", "Unparse", "Spanned"];
@@ -49,11 +41,16 @@ const STRUCTURAL_DERIVES: &[&str] = &["Parse", "Unparse", "Spanned"];
 // ===========================================================================================
 
 pub fn recurse(attr: TokenStream1, input: TokenStream1, nonce: u64) -> TokenStream1 {
-    let engine = match parse_engine(attr) {
-        Ok(e) => e,
-        Err(e) => return e.to_compile_error().into(),
-    };
-
+    // No arguments: `structural` selected decycle's second engine, and decycle is gone with it.
+    if !TokenStream::from(attr).is_empty() {
+        return syn::Error::new(
+            Span::call_site(),
+            "`#[recurse]` takes no arguments (`structural` selected decycle's other engine, which \
+             this backend does not have)",
+        )
+        .to_compile_error()
+        .into();
+    }
     let module: ItemMod = match syn::parse(input) {
         Ok(m) => m,
         Err(e) => return e.to_compile_error().into(),
@@ -84,47 +81,11 @@ pub fn recurse(attr: TokenStream1, input: TokenStream1, nonce: u64) -> TokenStre
     // to duplicate) a separate walk over field types to guess at it.
     let mut expansion = expand_items(&items, &routed, &syan, nonce);
     let trait_idents: HashSet<Ident> = routed.iter().map(|(name, _)| bare_ident(name)).collect();
-    let cycles = decycle::analysis::cyclic_subgraph(&decycle::analysis::analyze_items(
-        &expansion.items,
-        &trait_idents,
-    ));
+    let cycles = cycle_members(&expansion.items, &trait_idents);
     expansion.select_cycle_members(&cycles);
 
-    let prelude = build_prelude(&expansion, &routed, &syan);
-    emit(module, prelude, expansion, engine, &syan)
-}
-
-/// Which decycle engine to route through.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Engine {
-    /// The default: ranked twin traits and a rank ladder, with unbounded depth via decycle's
-    /// re-entry registry.
-    Ranked,
-    /// `#[recurse(structural)]` — decycle's compile-time unroll. No runtime and no `type-leak`, but a
-    /// narrower scope.
-    Structural,
-}
-
-/// `#[recurse]` / `#[recurse(structural)]`.
-fn parse_engine(attr: TokenStream1) -> syn::Result<Engine> {
-    let tokens = TokenStream::from(attr);
-    if tokens.is_empty() {
-        return Ok(Engine::Ranked);
-    }
-    let span = tokens
-        .clone()
-        .into_iter()
-        .next()
-        .map(|t| t.span())
-        .unwrap_or_else(Span::call_site);
-    match syn::parse2::<Ident>(tokens) {
-        Ok(id) if id == "structural" => Ok(Engine::Structural),
-        _ => Err(syn::Error::new(
-            span,
-            "`#[recurse]` takes no arguments, or the single argument `structural` \
-             (the `limit = N` argument was removed)",
-        )),
-    }
+    let prelude = build_prelude(&routed, &syan);
+    emit(module, prelude, expansion, &syan)
 }
 
 /// One structural derive, expanded. Purely a record of *what was generated* — whether any of it is
@@ -135,8 +96,6 @@ struct Derived {
     trait_name: &'static str,
     /// Indices into [`Expansion::items`] of the trait impls this derive produced.
     impls: Vec<usize>,
-    /// The `#[group]` substructs it introduced.
-    substructs: Vec<String>,
 }
 
 /// What the expansion pass produces, threaded through the reshaping passes that follow.
@@ -145,15 +104,11 @@ struct Expansion {
     items: Vec<Item>,
     /// Every structural derive expanded above, in emission order.
     derived: Vec<Derived>,
-    /// Routed traits a *cycle member* actually derives — decides the `#[decycle] use` prelude and
-    /// whether decycle needs to run at all. Empty until [`Self::select_cycle_members`].
+    /// Routed traits a *cycle member* actually derives — decides which traits the backend is told
+    /// about, and whether it needs to run at all. Empty until [`Self::select_cycle_members`].
     used_traits: HashSet<&'static str>,
-    /// `(trait name, index into `items`)` for every impl to be contracted. Ditto.
+    /// `(trait name, index into `items`)` for every impl on a cycle. Ditto.
     contracted: Vec<(&'static str, usize)>,
-    /// The cycle members, grown with the `#[group]` substructs of cycle members — and the single
-    /// source of truth for "is this type in a cycle". Ditto. This is what `emit` hands to decycle,
-    /// so nothing downstream can hold a view of the cycle that decycle does not share.
-    cycle_graph: VecGraph<Ident, EdgeKind>,
 }
 
 /// Expand **every** structural derive in the module — cycle member or not.
@@ -176,7 +131,6 @@ fn expand_items(
         derived: Vec::new(),
         used_traits: HashSet::new(),
         contracted: Vec::new(),
-        cycle_graph: VecGraph::default(),
     };
     for item in items {
         let Some((ident, attrs)) =
@@ -203,7 +157,6 @@ fn expand_items(
                     .filter(|(_, it)| matches!(it, Item::Impl(im) if im.trait_.is_some()))
                     .map(|(i, _)| base + i)
                     .collect(),
-                substructs: substruct_idents(&generated),
             });
             ex.items.extend(generated);
         }
@@ -212,119 +165,130 @@ fn expand_items(
 }
 
 impl Expansion {
-    /// Decide which of the expanded impls decycle has to contract.
+    /// Which traits the backend has to be told about, and which impls sit on a cycle.
     ///
-    /// A `#[group]` **substruct** of a cycle member joins the cycle set here: the member reaches its
-    /// recursive children through it, so the member's `Substruct: Parse<Atom>` bound is a genuine
-    /// cyclic bound with a bare, module-local head — exactly what decycle can rank. (The group wrapper
-    /// bound `FieldTy: GroupShape<Atom>` mentions no content type and never names a routed trait, so
-    /// decycle ignores it entirely.)
-    fn select_cycle_members(&mut self, cycles: &VecGraph<Ident, EdgeKind>) {
-        use decycle::safegraph::graph::Graph;
-
+    /// A `#[group]` substruct needs no mention here. decycle consumed syan's graph as the authority
+    /// on participants, so a substruct — which the owner's own bounds never name, its
+    /// `FieldTy: GroupShape<Atom>` holder bound mentioning no content type — had to be added to that
+    /// graph by hand. coinduction reads the module itself, substruct impls included, so a cycle
+    /// through a group is found without syan announcing it. `zz_group_cycle` pins that.
+    fn select_cycle_members(&mut self, cycles: &HashSet<Ident>) {
         let mut used_traits = HashSet::new();
         let mut contracted = Vec::new();
-        let mut substructs: Vec<Ident> = Vec::new();
         for d in &self.derived {
-            if !cycles.nodes().any(|n| n == &d.owner) {
+            if !cycles.iter().any(|n| *n == d.owner) {
                 continue;
             }
             used_traits.insert(d.trait_name);
-            substructs.extend(
-                d.substructs
-                    .iter()
-                    .map(|n| Ident::new(n, Span::call_site())),
-            );
             contracted.extend(d.impls.iter().map(|&pos| (d.trait_name, pos)));
         }
         self.used_traits = used_traits;
         self.contracted = contracted;
-        // The substructs exist only in the derive's output, so they can only join the graph now.
-        self.cycle_graph = decycle::analysis::with_nodes(cycles, substructs);
     }
 }
 
-/// The items that must precede the module's own: when decycle will run, the namespace-split trait
-/// bindings the reshaped impls need. (The aliases that keep decycle's own helper-module nesting from
-/// changing what a name means are decycle's to emit — see `decycle::ranked::nesting`.)
-fn build_prelude(ex: &Expansion, routed: &[(&'static str, Path)], syan: &Path) -> Vec<Item> {
+/// The items that must precede the module's own: one import per routed trait.
+///
+/// `#[traitdef]` binds a macro under the trait's own name beside the trait itself, so a single `use`
+/// brings in both namespaces — the trait for the impls to name, and the macro `coinduction`'s
+/// expansion invokes. (That shared name is also why the traits live in `syan::coinduction_traits`
+/// rather than beside `pub use syan_macro::Parse`, the derive: two macros cannot share a name.)
+fn build_prelude(routed: &[(&'static str, Path)], syan: &Path) -> Vec<Item> {
     let mut prelude = Vec::new();
-    // Bind the two namespaces separately (see `syan::decycle_traits`): the trait itself comes from
-    // the collision-free `decycle_traits` re-export, the announce trampoline decycle's ping-pong
-    // invokes comes from its own `macro_name` beside it. Binding both under the plain name `Parse` is
-    // what lets the reshaped impls spell the trait as a single segment.
+    // Unconditional, not just for the traits a cycle member derives: every generated impl in the
+    // module spells its trait by the bare name now, and `rewrite_trait_imports` has removed whatever
+    // the module imported itself.
     for (name, _) in routed {
-        if !ex.used_traits.contains(name) {
-            continue;
-        }
         let bare = bare_ident(name);
-        let trampoline = Ident::new(&format!("__syan_decycle_{name}"), Span::call_site());
         prelude.push(syn::parse_quote! {
             #[allow(unused_imports)]
-            use #syan::decycle_traits::#bare;
-        });
-        prelude.push(syn::parse_quote! {
-            #[decycle]
-            #[allow(unused_imports)]
-            use #syan::decycle_traits::#trampoline as #bare;
+            use #syan::coinduction_traits::#bare;
         });
     }
     prelude
 }
 
+// ===========================================================================
+// PORT STATUS — partly working. `rec_group` passes; `recurse_core` and friends do not.
+//
+// `decycle` is gone: `coinduction` (crates.io 0.2.0) is the only backend, syan computes its own cycle
+// member set (`cycle_members` below), and the module is handed on by emitting `#[coinduction(..)]`
+// rather than by calling a library — `coinduction-macro` is a proc-macro crate, so its expander is
+// not callable.
+//
+// Settled:
+//
+// 1. The traits keep their own module (`syan::coinduction_traits`). `#[traitdef]` binds a macro under
+//    the trait's OWN name, the same collision decycle's `alter_macro_name` avoided, so a plain
+//    re-export next to `pub use syan_macro::Parse` (the derive) is E0252. The natural homes re-export
+//    with a GLOB, which an explicit item shadows: the trait arrives, the macro does not.
+// 2. Routed trait paths are BARE. coinduction matches an impl against the names given to
+//    `#[coinduction(..)]` and invokes the muncher at the impl's own trait path, so both have to be the
+//    single segment the prelude binds. The prelude is therefore unconditional.
+// 3. `cycle_members` peels wrappers: the derive writes `Box<Expr<S>>: Parse<A>`, where the edge is the
+//    ARGUMENT, not the head.
+// 4. A wrapped cyclic bound is carried by a `#[traitdef]` RULE on the trait (see
+//    `coinduction_traits.rs`), not by teaching the derive to pre-peel. Two things about the spelling
+//    were load-bearing and are worth not rediscovering: the constraint names the trait argument as the
+//    matched IMPL spells it (`Parse<__SyanMacro_Atom>`, the derive's own parameter) — the trait's own
+//    parameter name does not resolve there, and `Parse<_>` is rejected; and no `#[typedef]` and no
+//    macro import are needed for the wrapper itself once the rule is right.
+//
+// What remains — three blockers, in order of severity. All reproduced; none is a configuration
+// mistake on syan's side.
+//
+// A. **A type macro cannot be a bound subject.** The derive writes `Token![S => ;]: Parse<A>` for
+//    every punctuation field, and coinduction's muncher cannot match it: "no rules expected `!` ...
+//    while trying to match `:`". Reproduced with a BARE `#[traitdef]` and no rules at all, so it is
+//    coinduction's own matcher. `Token!`/`Symbol!` are pervasive in syan grammars, so this alone
+//    stops the port.
+//
+// B. **Every bound subject needs a rule or a `#[typedef]` registration**, or coinduction goes looking
+//    for a macro named after it ("cannot find macro `Integer` in this scope"). The derive emits one
+//    bound per field, so that set is "every field type in every AST" — syan's own leaves, std types
+//    (`PhantomData`, arrays, tuples), and, unboundedly, every leaf type a CONSUMER defines. syan
+//    cannot declare rules for the last group. A catch-all `($T:ty) => { }` is not a way out: rules
+//    take precedence over participant detection, so it shadows the cycle types and nothing is
+//    contracted.
+//
+// C. **`#[typedef]` needs the impl beside the definition.** Verified both ways: with the impl in
+//    another module no macro is generated and the leaf still fails; co-located, it works. syan splits
+//    them on purpose — `literal.rs` defines `Integer` while `literal/parse_text_impl.rs` and
+//    `source/proc_macro2.rs` implement it per atom family — so this is a `core` restructuring, not an
+//    annotation.
+//
+// What DOES work: 9 of the 17 tests that use `#[recurse]` pass, including `recurse_group_cycle`,
+// which carries a cycle through a `#[group]` substruct end to end. The failures are all (A) or (B).
+// ===========================================================================
+
 /// Emit the module — through decycle when a cycle member derives a routed trait, verbatim otherwise
 /// (an `Visiting`-only cycle has no obligation to break).
-fn emit(
-    module: ItemMod,
-    prelude: Vec<Item>,
-    ex: Expansion,
-    engine: Engine,
-    syan: &Path,
-) -> TokenStream1 {
+fn emit(module: ItemMod, prelude: Vec<Item>, ex: Expansion, syan: &Path) -> TokenStream1 {
     if ex.used_traits.is_empty() {
         let (attrs, vis, ident) = (&module.attrs, &module.vis, &module.ident);
         let items = &ex.items;
         return quote!( #(#attrs)* #vis mod #ident { #(#prelude)* #(#items)* } ).into();
     }
-    let decycle_path: Path = syn::parse_quote!(#syan::__decycle);
-    // Hand decycle the same graph everything else here keyed off. It would otherwise re-derive the
-    // participant set from the trait spelling; instead it re-spells the impls FROM this graph
-    // (`ranked::contract`). So the cycle is stated once, as one value, rather than encoded by syan
-    // into every bound and decoded again by decycle — and syan's scoping rules (only `pub`, only
-    // single-segment references) are visible to decycle instead of implied.
+    // Hand the module to `coinduction`, which reads the cycle out of the impls' own `where`-bounds:
+    // the derive writes `Sibling: ::syan::parse::parse::Parse<A>`, and a trait is matched by its
+    // path's LAST segment, so the fully qualified spelling is adopted as-is. Emitting the attribute
+    // rather than calling a library is the only option and the simpler one — `coinduction-macro` is a
+    // proc-macro crate, so its expander is not callable, and rustc expands what we emit.
     let Expansion {
-        items, cycle_graph, ..
+        items, used_traits, ..
     } = ex;
-    let mut decycled = module;
-    decycled.content = Some((
-        Default::default(),
-        prelude.into_iter().chain(items).collect(),
-    ));
-    if engine == Engine::Structural {
-        // Structural adopts an impl by its trait path's LAST segment, so it reads the derive's
-        // fully-qualified impls as-is — no re-spelling step, and hence no `emit_contracts`. The graph
-        // can only narrow its participant set (its model is keyed on `(type, trait)` pairs), which is
-        // exactly what is wanted: syan's cycle types and nothing else.
-        return decycle::structural::process_module_with_graph(
-            decycled,
-            &cycle_graph,
-            &decycle_path,
-        )
-        .into();
+    // Deterministic order, so the emitted attribute does not churn between builds.
+    let mut traits: Vec<Ident> = used_traits.iter().map(|n| bare_ident(n)).collect();
+    traits.sort_by_key(|i| i.to_string());
+    let (attrs, vis, ident) = (&module.attrs, &module.vis, &module.ident);
+    quote! {
+        #(#attrs)*
+        #[#syan::__coinduction::coinduction(#(#traits),*)]
+        #vis mod #ident {
+            #(#prelude)*
+            #(#items)*
+        }
     }
-    decycle::ranked::process_module_with_graph(
-        decycled,
-        &cycle_graph,
-        // Re-spell the impls from the graph. The derive writes every trait path fully qualified, which
-        // decycle otherwise reads as "ordinary premise" — so without this it would adopt nothing.
-        // Opting in is what lets syan state the cycle once instead of encoding it into the spelling of
-        // every bound.
-        /* emit_contracts */
-        true,
-        &decycle_path,
-        DECYCLE_RECURSE_LEVEL,
-        /* support_infinite_cycle */ true,
-    )
     .into()
 }
 
@@ -552,11 +516,16 @@ fn item_to_derive_input(item: &Item) -> Option<DeriveInput> {
 /// The traits `#[recurse]` hands to decycle, in emission order: the **derive name** — which doubles as
 /// the bare trait ident decycle re-spells to — paired with the **fully-qualified path** the derive is
 /// run with, and which it writes into bodies and leaf bounds.
-fn routed_traits(syan: &Path) -> Vec<(&'static str, Path)> {
+fn routed_traits(_syan: &Path) -> Vec<(&'static str, Path)> {
+    // BARE, single-segment paths, not `#syan::parse::parse::Parse`. `coinduction` adopts an impl by
+    // comparing the impl's trait path against the names given to `#[coinduction(..)]`, and the macro
+    // its expansion invokes has to be reachable at that same path. The module prelude binds both
+    // namespaces of each trait under its plain name (`use ::syan::coinduction_traits::Parse;`), so the
+    // bare spelling is the one that resolves for both.
     vec![
-        ("Parse", syn::parse_quote!(#syan::parse::parse::Parse)),
-        ("Unparse", syn::parse_quote!(#syan::parse::unparse::Unparse)),
-        ("Spanned", syn::parse_quote!(#syan::span::Spanned)),
+        ("Parse", syn::parse_quote!(Parse)),
+        ("Unparse", syn::parse_quote!(Unparse)),
+        ("Spanned", syn::parse_quote!(Spanned)),
     ]
 }
 
@@ -610,13 +579,162 @@ fn expand_routed(item: &Item, tr: &(&'static str, Path), syan: &Path, nonce: u64
     file.items
 }
 
-/// The idents of the `#[group]` substruct definitions a derive emitted.
-fn substruct_idents(items: &[Item]) -> Vec<String> {
-    items
+// ===========================================================================
+// Cycle analysis.
+//
+// This is the whole of it. The backend reads the cycle out of the impls' `where`-bounds itself, so
+// nothing here is handed on — syan needs the member *set* only, to decide which derives to route and
+// which substructs to carry along.
+//
+// The graph is over generated impls, not over field types: a node is a type with an impl of a routed
+// trait, and an edge `A -> B` is a `where B: Trait` predicate on `A`'s impl naming a routed trait. A
+// type is a member iff it can reach itself, which covers a self-recursive type (`Expr` holding
+// `Box<Expr>`, a self-loop) as well as a mutual cycle.
+// ===========================================================================
+
+/// The head identifier of a type: `Expr` for `Expr<S>`, `crate::a::Expr`, `&mut Expr<S>`. `None` for
+/// anything with no single head (a tuple, a slice, `impl Trait`).
+fn head_ident(ty: &Type) -> Option<&Ident> {
+    match ty {
+        Type::Path(syn::TypePath { path, .. }) => Some(&path.segments.last()?.ident),
+        Type::Reference(r) => head_ident(&r.elem),
+        Type::Paren(p) => head_ident(&p.elem),
+        Type::Group(g) => head_ident(&g.elem),
+        _ => None,
+    }
+}
+
+/// Whether `im` implements one of the `routed` traits, matched by the trait path's LAST segment — so
+/// the derive's fully qualified `::syan::parse::parse::Parse` counts as `Parse`.
+fn impls_routed(im: &syn::ItemImpl, routed: &HashSet<Ident>) -> bool {
+    im.trait_
+        .as_ref()
+        .and_then(|(_, path, _)| path.segments.last())
+        .is_some_and(|seg| routed.contains(&seg.ident))
+}
+
+/// The types `im`'s `where`-clause requires a routed trait of, as head idents.
+///
+/// A bound on one of the impl's own type parameters is skipped: `impl<Stmt> Tr for Expr where Stmt:
+/// Tr` constrains the parameter, not a same-named type it happens to shadow.
+fn required_by(im: &syn::ItemImpl, routed: &HashSet<Ident>) -> Vec<Ident> {
+    let own: HashSet<&Ident> = im
+        .generics
+        .params
         .iter()
-        .filter_map(|it| match it {
-            Item::Struct(s) => Some(s.ident.to_string()),
+        .filter_map(|p| match p {
+            syn::GenericParam::Type(t) => Some(&t.ident),
             _ => None,
         })
+        .collect();
+    let Some(wc) = im.generics.where_clause.as_ref() else {
+        return Vec::new();
+    };
+    wc.predicates
+        .iter()
+        .filter_map(|pred| {
+            let syn::WherePredicate::Type(pt) = pred else {
+                return None;
+            };
+            let names_routed = pt.bounds.iter().any(|b| match b {
+                syn::TypeParamBound::Trait(tb) => tb
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|s| routed.contains(&s.ident)),
+                _ => false,
+            });
+            if !names_routed {
+                return None;
+            }
+            Some(reachable_idents(&pt.bounded_ty, &own))
+        })
+        .flatten()
+        .collect()
+}
+
+/// Every identifier a bound's subject mentions, wrappers peeled: `Box<Expr<S>>` yields `Box`, `Expr`
+/// and `S`. The caller keeps only the ones that are participants, so naming too much here is
+/// harmless — and naming too little is not: the derive writes `Box<Expr<S>>: Parse<A>`, where the
+/// cycle edge is the *argument*, not the head.
+fn reachable_idents(ty: &Type, own: &HashSet<&Ident>) -> Vec<Ident> {
+    let mut out = Vec::new();
+    collect_idents(ty, own, &mut out);
+    out
+}
+
+fn collect_idents(ty: &Type, own: &HashSet<&Ident>, out: &mut Vec<Ident>) {
+    match ty {
+        Type::Path(tp) => {
+            for seg in &tp.path.segments {
+                if !own.contains(&seg.ident) {
+                    out.push(seg.ident.clone());
+                }
+                if let syn::PathArguments::AngleBracketed(ab) = &seg.arguments {
+                    for arg in &ab.args {
+                        if let syn::GenericArgument::Type(t) = arg {
+                            collect_idents(t, own, out);
+                        }
+                    }
+                }
+            }
+        }
+        Type::Reference(r) => collect_idents(&r.elem, own, out),
+        Type::Paren(p) => collect_idents(&p.elem, own, out),
+        Type::Group(g) => collect_idents(&g.elem, own, out),
+        Type::Slice(sl) => collect_idents(&sl.elem, own, out),
+        Type::Array(a) => collect_idents(&a.elem, own, out),
+        Type::Tuple(t) => t.elems.iter().for_each(|e| collect_idents(e, own, out)),
+        _ => {}
+    }
+}
+
+/// The types in `items` that sit on a cycle of routed-trait obligations.
+fn cycle_members(items: &[Item], routed: &HashSet<Ident>) -> HashSet<Ident> {
+    // Only a type with a routed impl here can be an endpoint; a bound naming anything else is an
+    // ordinary premise, not a cycle edge.
+    let participants: HashSet<Ident> = items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Impl(im) if impls_routed(im, routed) => head_ident(&im.self_ty).cloned(),
+            _ => None,
+        })
+        .collect();
+
+    let mut edges: HashMap<Ident, HashSet<Ident>> = HashMap::new();
+    for it in items {
+        let Item::Impl(im) = it else { continue };
+        if !impls_routed(im, routed) {
+            continue;
+        }
+        let Some(from) = head_ident(&im.self_ty) else {
+            continue;
+        };
+        if !participants.contains(from) {
+            continue;
+        }
+        for to in required_by(im, routed) {
+            if participants.contains(&to) {
+                edges.entry(from.clone()).or_default().insert(to);
+            }
+        }
+    }
+
+    participants
+        .iter()
+        .filter(|start| {
+            let mut seen: HashSet<&Ident> = HashSet::new();
+            let mut stack: Vec<&Ident> = edges.get(*start).into_iter().flatten().collect();
+            while let Some(n) = stack.pop() {
+                if n == *start {
+                    return true;
+                }
+                if seen.insert(n) {
+                    stack.extend(edges.get(n).into_iter().flatten());
+                }
+            }
+            false
+        })
+        .cloned()
         .collect()
 }

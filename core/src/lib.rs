@@ -6,10 +6,10 @@
 extern crate self as syan;
 
 #[doc(hidden)]
-pub use decycle as __decycle;
+pub use coinduction as __coinduction;
 
 #[doc(hidden)]
-pub mod decycle_traits;
+pub mod coinduction_traits;
 /// Parse failures: `ParseError` and the traits around it.
 pub mod error;
 pub mod literal;
