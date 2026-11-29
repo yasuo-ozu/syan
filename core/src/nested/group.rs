@@ -114,6 +114,30 @@ where
     }
 }
 
+// The counterpart of the `Parse` impl above, for any atom whose delimiters are atoms of their own:
+// `open`, the content, `close`, written one after another. Without it the type form `Group<T, O, C>`
+// could be parsed from such an atom but not written back, and a downstream crate cannot add the impl
+// itself, since `Group` and `Unparse` are both foreign to it.
+//
+// It coexists with the per-delimiter `Unparse<TokenTree>` impls above because their delimiters are
+// `WithSpan<punct::*, S>`, and no `punct::*` type is `Unparse` for any atom. `GroupUnparse` already
+// relies on the same fact, and the token source keeps writing a group as one `TokenTree::Group`.
+impl<Atom, T, O, C> Unparse<Atom> for Group<T, O, C>
+where
+    T: Unparse<Atom>,
+    O: Unparse<Atom>,
+    C: Unparse<Atom>,
+{
+    fn unparse<E: crate::parse::unparse::Emitter<Atom>>(
+        &self,
+        sink: &mut E,
+    ) -> Result<(), E::Error> {
+        self.open.unparse(sink)?;
+        self.slot.unparse(sink)?;
+        self.close.unparse(sink)
+    }
+}
+
 /// Parses a delimited group whose content type the caller picks, yielding the content and the empty
 /// delimiter holder. This is what `#[derive(Parse)]` uses for a `#[group(..)]` field.
 ///
