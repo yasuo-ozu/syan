@@ -78,6 +78,7 @@ pub fn recurse(attr: TokenStream1, input: TokenStream1, nonce: u64) -> TokenStre
     // machinery, which is what happens for every non-cycle type in a cycle-bearing module anyway.
     let syan = crate::attribute::FindAttribute::get_syan(&module.attrs[..]);
     let routed = routed_traits(&syan);
+    check_propagate(&items);
     // Expand every structural derive first — the pass is cycle-independent by construction — and read
     // the cycles out of the RESULT. The derive emits one where-bound per field, so its own bounds are
     // the obligation graph, which is the thing decycle actually breaks; syan does not need (and used
@@ -92,6 +93,28 @@ pub fn recurse(attr: TokenStream1, input: TokenStream1, nonce: u64) -> TokenStre
 
     let prelude = build_prelude(&expansion, &routed, &syan);
     emit(module, prelude, expansion, engine, &syan)
+}
+
+/// Resolve every `#[propagate]` in the module before any derive runs, so a malformed one aborts here.
+///
+/// The derives resolve them again as they build each bound; this pass only moves the *error* earlier.
+/// A derive that aborts has already appended its own placeholder impl, which names the type from
+/// outside this module and adds a spurious "cannot find type" to the one error that matters.
+fn check_propagate(items: &[Item]) {
+    for item in items {
+        let fields: Vec<&Field> = match item {
+            Item::Struct(s) if derives_any(&s.attrs, STRUCTURAL_DERIVES) => {
+                s.fields.iter().collect()
+            }
+            Item::Enum(e) if derives_any(&e.attrs, STRUCTURAL_DERIVES) => {
+                e.variants.iter().flat_map(|v| &v.fields).collect()
+            }
+            _ => continue,
+        };
+        for field in fields {
+            crate::attribute::propagated(field, &field.ty);
+        }
+    }
 }
 
 /// Which decycle engine to route through.
@@ -447,7 +470,7 @@ fn strip_structural_derives(attrs: &[syn::Attribute]) -> Vec<syn::Attribute> {
 /// visitor markers `#[visiting]`/`#[seq]`/`#[opt]` are NOT in this list: `#[derive(Visiting)]` stays on the
 /// natural type and consumes them.
 fn is_structural_helper(attr: &syn::Attribute) -> bool {
-    ["group", "joint", "alone", "default"]
+    ["group", "joint", "alone", "default", "propagate"]
         .iter()
         .any(|n| attr.path().is_ident(n))
 }
