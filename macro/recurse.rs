@@ -33,12 +33,6 @@ use syn::punctuated::Punctuated;
 use syn::{DeriveInput, Field, Fields, Item, ItemMod, Path, Token, Type};
 use template_quote::quote;
 
-/// How many ranks decycle unrolls before its floor. The rank ladder here only has to *discharge the
-/// obligation* — the recursion itself always re-enters through the public, un-ranked delegating impl
-/// (bodies call the qualified trait path), so the floor is not on the hot path and the depth is not a
-/// ceiling. A small number keeps the generated code small.
-const DECYCLE_RECURSE_LEVEL: usize = 2;
-
 /// The three structural derives `#[recurse]` takes over from the ordinary derive machinery.
 const STRUCTURAL_DERIVES: &[&str] = &["Parse", "Unparse", "Spanned"];
 
