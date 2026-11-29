@@ -1,0 +1,24 @@
+error[E0277]: the trait bound `ParseError<<__SyanMacro_Atom as syan::span::Spanned>::Span>: UnionWith<<syan::span::WithSpan<syan::symbol::chars::Comma, S> as syan::parse::Parse<__SyanMacro_Atom>>::Error>` is not satisfied
+  --> tests/ui/recurse_propagate_punctuated_parse.rs:21:20
+   |
+21 |         pub items: Punctuated<Item<S>, WithSpan<chars::Comma, S>>,
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+   = help: the trait `UnionWith<<syan::span::WithSpan<syan::symbol::chars::Comma, S> as syan::parse::Parse<__SyanMacro_Atom>>::Error>` is not implemented for `ParseError<<__SyanMacro_Atom as syan::span::Spanned>::Span>`
+   = help: the following other types implement trait `UnionWith<Rhs>`:
+             `ParseError<S>` implements `UnionWith<Infallible>`
+             `ParseError<S>` implements `UnionWith<ParseError<S>>`
+   = note: required for `syan::nested::Punctuated<tree::Item<S>, syan::span::WithSpan<syan::symbol::chars::Comma, S>>` to implement `syan::parse::Parse<__SyanMacro_Atom>`
+
+error[E0277]: the trait bound `ParseError<<__SyanMacro_Atom as syan::span::Spanned>::Span>: UnionWith<<syan::span::WithSpan<syan::symbol::chars::Comma, S> as syan::parse::Parse<__SyanMacro_Atom>>::Error>` is not satisfied
+  --> tests/ui/recurse_propagate_punctuated_parse.rs:10:1
+   |
+10 | #[syan::parse::recurse]
+   | ^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+   = help: the trait `UnionWith<<syan::span::WithSpan<syan::symbol::chars::Comma, S> as syan::parse::Parse<__SyanMacro_Atom>>::Error>` is not implemented for `ParseError<<__SyanMacro_Atom as syan::span::Spanned>::Span>`
+   = help: the following other types implement trait `UnionWith<Rhs>`:
+             `ParseError<S>` implements `UnionWith<Infallible>`
+             `ParseError<S>` implements `UnionWith<ParseError<S>>`
+   = note: required for `syan::nested::Punctuated<tree::Item<S>, syan::span::WithSpan<syan::symbol::chars::Comma, S>>` to implement `syan::parse::Parse<__SyanMacro_Atom>`
+   = note: this error originates in the attribute macro `syan::parse::recurse` (in Nightly builds, run with -Z macro-backtrace for more info)

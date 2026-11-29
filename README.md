@@ -138,6 +138,47 @@ Alternatives are tried in order, and `Neg` recurses through the `Box`. Depth is 
 call stack. `#[recurse]` routes the cyclic obligations through the
 [`decycle`](https://docs.rs/decycle) crate.
 
+`#[recurse]` reduces each field's bound to the recursive type inside it. That is all `Box<Expr<S>>` or
+`Vec<Expr<S>>` needs, but a wrapper with a second, non-recursive parameter loses that parameter's
+bound — the delimiters of a `Group`, the separator of a `Punctuated`. `#[propagate(..)]` says what the
+bound should cover instead: positions in the field type, or types written out.
+
+```rust
+# use syan::parse::{recurse, Parse};
+#[recurse]
+mod list {
+    use syan::literal::Integer;
+    use syan::nested::group::Group;
+    use syan::parse::Parse;
+    use syan::span::WithSpan;
+    use syan::symbol::chars;
+
+    #[derive(Parse)]
+    pub struct List<S> {
+        // `Vec<Item<S>>`, the open bracket and the close bracket.
+        #[propagate(0, 1, 2)]
+        pub items: Group<
+            Vec<Item<S>>,
+            WithSpan<chars::OpenBracket, S>,
+            WithSpan<chars::CloseBracket, S>,
+        >,
+    }
+
+    #[derive(Parse)]
+    pub enum Item<S> {
+        Num(Integer),
+        List(List<S>),
+    }
+}
+
+let l: list::List<_> = Parse::parse("[1 [2 3] 4]").unwrap();
+assert_eq!(l.items.slot.len(), 3);
+```
+
+Positions count the arguments as written, so an alias like `GroupParen<T, S>` hides its delimiters
+from them; list those types by name. `Punctuated` and tuples can be unparsed and spanned this way, but
+not yet parsed. The `#[recurse]` docs have the details.
+
 ## Visitors
 
 Walking a tree is a separate derive. `#[derive(Visiting)]` marks a node, `#[visiting(..)]` names the other

@@ -8,6 +8,7 @@ use template_quote::quote;
 
 mod adt;
 mod find;
+mod propagate;
 mod substruct;
 // `pub(crate)` so the `#[recurse]` decycle path (feature `recurse-decycle`) can reach `adt::Adt`
 // (`Adt::extract_parse_dyn`) — a re-export, so it is never "unused" regardless of feature.
@@ -16,6 +17,7 @@ use find::*;
 use substruct::*;
 
 pub(crate) use find::FindAttribute;
+pub(crate) use propagate::{propagated, reject_propagate_outside_recurse};
 pub fn parse(
     ident: &Ident,
     generics: &Generics,

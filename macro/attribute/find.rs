@@ -52,6 +52,9 @@ fn is_derive_helper_attr(attr: &Attribute) -> bool {
     ]
     .iter()
     .any(|n| attr.path().is_ident(n))
+        // `#[propagate]` travels into a `#[group]` substruct with its field, where the substruct's
+        // derive reads it, and must not stay on the emitted definition.
+        || attr.path().is_ident("propagate")
 }
 
 pub(crate) fn strip_derive_helper_attrs(substruct: &ItemStruct) -> ItemStruct {

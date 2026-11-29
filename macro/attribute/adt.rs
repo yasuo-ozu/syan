@@ -195,9 +195,14 @@ pub(crate) trait Adt {
                     // by the two predicates pushed above. `Group` does have a generic `Parse` impl,
                     // so the spurious bound was satisfiable for syan's own holders — but not for a
                     // consumer-defined one, which need only implement `GroupShape`/`GroupUnparse`.
-                    where_predicates.push(parse_quote! {
-                        #field_ty: #trait_fullpath
-                    });
+                    // `#[propagate]` moves the bound onto the types it lists (see `propagate.rs`).
+                    let bound_tys =
+                        propagated(field, field_ty).unwrap_or_else(|| vec![field_ty.clone()]);
+                    for bound_ty in bound_tys {
+                        where_predicates.push(parse_quote! {
+                            #bound_ty: #trait_fullpath
+                        });
+                    }
                     let to_parse_ty = field.ty.clone();
                     ret.extend(quote!(
                         #(if let Some(spacing) = spacing) {
@@ -323,10 +328,13 @@ pub(crate) trait Adt {
                     // pushed above; the extra `FieldTy: Unparse<Atom>` is not merely redundant but
                     // unsatisfiable at any atom for a holder like `Group<(), LParenTok, RParenTok>`,
                     // which has no generic `Unparse` impl.
-                    let bound_ty = peel_refs(field_ty);
-                    where_predicates.push(parse_quote! {
-                        #bound_ty: #trait_fullpath
-                    });
+                    let bound_tys = propagated(field, field_ty)
+                        .unwrap_or_else(|| vec![peel_refs(field_ty).clone()]);
+                    for bound_ty in bound_tys {
+                        where_predicates.push(parse_quote! {
+                            #bound_ty: #trait_fullpath
+                        });
+                    }
                     ret.extend(quote!(
                         <_ as #trait_fullpath>::unparse(#field_ident, #v_sink)?;
                     ));
@@ -402,8 +410,12 @@ pub(crate) trait Adt {
                 // composite / bounded field types like `WithSpan<_, S>`. (For a bare unbounded type
                 // param, add_spanned_param_predicates already adds the matching bound — harmless dup.)
                 let field_ty = &field.ty;
-                where_predicates
-                    .push(parse_quote!(#field_ty: #syan::span::Spanned<Span = #tp_span>));
+                let bound_tys =
+                    propagated(field, field_ty).unwrap_or_else(|| vec![field_ty.clone()]);
+                for bound_ty in bound_tys {
+                    where_predicates
+                        .push(parse_quote!(#bound_ty: #syan::span::Spanned<Span = #tp_span>));
+                }
             }
             let ret = quote! {
                 let __syan_span = <#tp_span as ::core::default::Default>::default();

@@ -1,0 +1,5 @@
+error: `#[propagate]` position 2 is out of range: `Punctuated<Item<S>, WithSpan<chars::Comma, S>>` has 2 type arguments (positions count from 0)
+  --> tests/ui/recurse_propagate_out_of_range.rs:13:24
+   |
+13 |         #[propagate(0, 2)]
+   |                        ^

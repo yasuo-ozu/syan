@@ -1,0 +1,5 @@
+error: `#[propagate]` cannot select position 0: `Integer` has no type arguments. List the types to bound instead, e.g. `#[propagate(Item<S>)]`
+  --> tests/ui/recurse_propagate_no_type_args.rs:11:9
+   |
+11 |         #[propagate]
+   |         ^^^^^^^^^^^^
