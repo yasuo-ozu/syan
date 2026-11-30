@@ -514,3 +514,65 @@ mod recurse_propagate_non_path {
         }
     }
 }
+
+/// `group` names the field's one shell; a second `group` in the same list is an error at that item.
+/// (The span check cannot tell the two `group`s apart; the error is at the second.)
+#[subcrate(
+    ::syan,
+    ::syan_literal,
+    should_error = "`group` appears twice in this `#[propagate(..)]`",
+    should_spanned = "group",
+    error_count = 1
+)]
+mod recurse_propagate_group_twice {
+    #[syan::parse::recurse]
+    mod tree {
+        use syan::nested::group::GroupParen;
+        use syan::span::WithSpan;
+        use syan_literal::Integer;
+
+        #[derive(syan::parse::Parse)]
+        pub struct List<S> {
+            #[propagate(group, 0, group)]
+            pub items: GroupParen<Vec<Item<S>>, S>,
+        }
+
+        #[derive(syan::parse::Parse)]
+        pub enum Item<S> {
+            Num(WithSpan<Integer, S>),
+            List(Box<List<S>>),
+        }
+    }
+}
+
+/// `group` bounds the field type with its first type argument replaced by `()`. A field type with
+/// no type argument has no content to replace, so it is not a group; the error says what is
+/// expected.
+#[subcrate(
+    ::syan,
+    ::syan_literal,
+    should_error = "`#[propagate(group)]` needs a field type whose first type argument is the group's content",
+    should_error = "like `Group<T, O, C>` or `GroupParen<T, S>`; `Integer` has none",
+    should_spanned = "group",
+    error_count = 1
+)]
+mod recurse_propagate_group_no_content {
+    #[syan::parse::recurse]
+    mod tree {
+        use syan::span::WithSpan;
+        use syan_literal::Integer;
+
+        #[derive(syan::parse::Parse)]
+        pub struct List<S> {
+            #[propagate(group)]
+            pub head: Integer,
+            pub items: Vec<Item<S>>,
+        }
+
+        #[derive(syan::parse::Parse)]
+        pub enum Item<S> {
+            Num(WithSpan<Integer, S>),
+            List(Box<List<S>>),
+        }
+    }
+}

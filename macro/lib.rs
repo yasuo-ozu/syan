@@ -21,7 +21,8 @@ fn random() -> u64 {
 ///
 /// - `#[group(self.field)]`, `#[joint]`, `#[alone]`, `#[default]` — grouping/spacing/skip controls.
 /// - `#[propagate(..)]` — inside a `#[recurse]` module only: write this field's bound on the listed
-///   positions or types instead of on the field type. See `#[recurse]`, "Splitting a wrapper's bound".
+///   positions or types, or with `group` on the empty group shell, instead of on the field type. See
+///   `#[recurse]`, "Splitting a wrapper's bound".
 ///
 /// A **mutually recursive** AST needs `#[recurse]` on the enclosing module: the per-field bounds this
 /// derive synthesizes would otherwise make each type's impl conditional on its sibling's, so neither
@@ -54,7 +55,8 @@ pub fn parse_derive(input: TokenStream1) -> TokenStream1 {
 ///
 /// - `#[group(self.field)]`, `#[joint]`, `#[alone]`, `#[default]` — grouping/spacing/skip controls.
 /// - `#[propagate(..)]` — inside a `#[recurse]` module only: write this field's bound on the listed
-///   positions or types instead of on the field type. See `#[recurse]`, "Splitting a wrapper's bound".
+///   positions or types, or with `group` on the empty group shell, instead of on the field type. See
+///   `#[recurse]`, "Splitting a wrapper's bound".
 ///
 /// As for `Parse`, a **mutually recursive** AST needs `#[recurse]` on the enclosing module — the
 /// per-field bounds synthesized here would otherwise make each impl conditional on its sibling's.
@@ -83,7 +85,8 @@ pub fn unparse(input: TokenStream1) -> TokenStream1 {
 ///
 /// - `#[default]` — excludes a field from the span fold (and from the synthesized predicate).
 /// - `#[propagate(..)]` — inside a `#[recurse]` module only: write this field's bound on the listed
-///   positions or types instead of on the field type. See `#[recurse]`, "Splitting a wrapper's bound".
+///   positions or types, or with `group` on the empty group shell, instead of on the field type. See
+///   `#[recurse]`, "Splitting a wrapper's bound".
 ///
 /// Every folded field gets a `FieldTy: Spanned<Span = __Syan_Span>` predicate, which is what pins the
 /// invented span param. As for `Parse`/`Unparse`, a mutually recursive AST needs `#[recurse]`.
@@ -180,23 +183,37 @@ pub fn symbol(input: TokenStream1) -> TokenStream1 {
 ///   of its last path segment, with lifetimes and consts skipped), or a tuple's elements. A dotted
 ///   path reaches further in: `0.1` on `Vec<Pair<Item<S>, P>>` is `P`.
 /// - **A type**, bounded exactly as written. It does not have to appear in the field type.
+/// - **`group`**, for a field whose type is a delimited group — `Group<T, O, C>`, or an alias whose
+///   first type argument is the content, like `GroupParen<T, S>`. It bounds the field's *empty
+///   shell*, the field type with its content replaced by `()`, on the shell trait each derive goes
+///   through: `GroupShape<A>` for `Parse` (the group's own impl), `GroupUnparse<A>` for `Unparse`,
+///   and the shell's two `Delimiters` for `Spanned`. To write the field, the derive builds the shell
+///   from clones of its two delimiters and calls `GroupUnparse` on it with the content, so for
+///   `Unparse` the delimiters are also bounded `Clone`. With nothing else listed, the content
+///   (position 0) is bounded too; otherwise the other items say how the content is bounded.
 ///
-/// The two can be mixed. `#[propagate]` with no list means `#[propagate(0)]`. A field without the
+/// They can be mixed. `#[propagate]` with no list means `#[propagate(0)]`. A field without the
 /// attribute is bounded exactly as before.
 ///
-/// **Groups.** Split into its content and delimiters, `Group<T, O, C>` parses only where the
-/// delimiters are atoms of their own, as on the text source: a token source holds a group as one
-/// `TokenTree::Group`, which no split bound covers. `Spanned` works on any source, and `Unparse`
-/// only with delimiters that are `Unparse` themselves, which syan's are not.
+/// ```text
+/// #[propagate(group)]
+/// items: GroupParen<Vec<Item<S>>, S>,
+/// // bounds:  GroupParen<(), S>: GroupShape<A>,  Vec<Item<S>>: Parse<A>        (for Parse)
+///
+/// #[propagate(group, 0.0, 0.1)]
+/// items: GroupBrace<Punctuated<Item<S>, WithSpan<chars::Comma, S>>, S>,
+/// ```
+///
+/// **Groups.** Use `group` for a group, not its positions. Splitting `Group<T, O, C>` into `T`, `O`
+/// and `C` works only where the delimiters are atoms of their own, as on the text source; a token
+/// source holds a group as a single `TokenTree::Group`, which only the group's shell impls read and
+/// write, so the split bound holds at no token atom. The shell is also what lets an alias work:
+/// nothing hidden behind `GroupParen<T, S>` has to be named. A group nested inside another wrapper
+/// (`Vec<GroupParen<Item<S>, S>>`) cannot take `group`; give the group its own node.
 ///
 /// **Aliases.** Positions count the arguments *as written* and never see through an alias:
 /// `GroupParen<T, S>` exposes `T` and `S`, not the `Group<T, O, C>` it stands for, so
-/// `#[propagate(0, 1)]` on it would bound `S`. Name the hidden types instead:
-///
-/// ```text
-/// #[propagate(Vec<Item<S>>, WithSpan<chars::OpenParen, S>, WithSpan<chars::CloseParen, S>)]
-/// items: GroupParen<Vec<Item<S>>, S>,
-/// ```
+/// `#[propagate(0, 1)]` on it would bound `S`. For anything but a group, name the hidden types.
 ///
 /// The author is responsible for the list. It has to be what the field type's own impl needs: syan
 /// does not check it, and a wrong list surfaces as an ordinary E0277 on the generated body.
@@ -280,6 +297,12 @@ pub fn symbol(input: TokenStream1) -> TokenStream1 {
 /// The last shape is unsupportable by anything: its instantiation family is infinite, so the *type* is
 /// already unusable (`E0320` on any concrete binding) and the parse fn family exceeds the
 /// monomorphization limit. Move the differing part into its own type outside the cycle.
+///
+/// **Wrappers with more than one parameter.** A cycle field whose type is a group, a `Punctuated`, a
+/// tuple, or any wrapper with a second parameter needs `#[propagate]`, or the parameter the cycle
+/// does not pass through loses its bound (E0277 naming `__SyanMacro_Atom`). For a group,
+/// `#[propagate(group)]` is the spelling that works on every source, written out or through an
+/// alias; a `#[group(self.holder)]` field is the other.
 #[proc_macro_error]
 #[proc_macro_attribute]
 pub fn recurse(attr: TokenStream1, input: TokenStream1) -> TokenStream1 {

@@ -120,7 +120,7 @@ fn check_propagate(items: &[Item]) {
             _ => continue,
         };
         for field in fields {
-            crate::attribute::propagated(field, &field.ty);
+            let _ = crate::attribute::propagated(field, &field.ty);
         }
     }
 }
@@ -344,7 +344,7 @@ impl Expansion {
             let mut propagated_fields: Vec<&syn::Type> = Vec::new();
             for field in &fields {
                 if let Some(propagation) = crate::attribute::propagated(field, &field.ty) {
-                    for ty in propagation {
+                    for ty in propagation.tys {
                         propagated.insert(quote!(#ty).to_string());
                     }
                     let ty = &field.ty;

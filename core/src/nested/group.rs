@@ -5,6 +5,15 @@ use crate::span::WithSpan;
 use crate::symbol::chars as punct;
 /// Parses `T` between an opening and a closing delimiter. Reach for the [`GroupParen`],
 /// [`GroupBrace`] and [`GroupBracket`] aliases rather than naming `O` and `C` by hand.
+///
+/// Its [`Parse`] impl goes through the empty group `Group<(), O, C>`, which is [`GroupShape`] for
+/// each atom that can hold a group: on a text source the delimiters are characters read around the
+/// content, on a token source the whole group is one `TokenTree::Group`. [`Unparse`] writes the
+/// same two shapes: open, content and close one after another wherever the delimiters are
+/// `Unparse` themselves, and one `TokenTree::Group` on a token source. Inside a `#[recurse]` cycle,
+/// mark a field of this type `#[propagate(group)]`: its bounds are then written on that empty group
+/// ([`GroupShape`] and [`GroupUnparse`]), and the derived `Unparse` writes it by cloning the two
+/// delimiters into that empty group and calling [`GroupUnparse`] on it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Group<T, O, C> {
@@ -90,27 +99,24 @@ where
     }
 }
 
-impl<Atom: crate::span::Spanned, T, O, C> Parse<Atom> for Group<T, O, C>
+impl<Atom, T, O, C> Parse<Atom> for Group<T, O, C>
 where
     Atom: crate::span::Spanned,
+    Group<(), O, C>: GroupShape<Atom>,
     T: Parse<Atom>,
     T::Error: Into<ParseError<crate::span::SpanOf<Atom>>>,
-    O: Parse<Atom>,
-    O::Error: Into<ParseError<crate::span::SpanOf<Atom>>>,
-    C: Parse<Atom>,
-    C::Error: Into<ParseError<crate::span::SpanOf<Atom>>>,
 {
     type Error = ParseError<crate::span::SpanOf<Atom>>;
 
     fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
-        let open = O::parse_stream(&mut *stream).map_err(Into::into)?;
-        crate::parse::parse_stream::ParseStream::skip_sep(&mut *stream);
-        let slot = T::parse_stream(&mut *stream).map_err(Into::into)?;
-        crate::parse::parse_stream::ParseStream::skip_sep(&mut *stream);
-        let close = C::parse_stream(&mut *stream).map_err(Into::into)?;
-        Ok(Group { open, slot, close })
+        let (slot, shell) = <Group<(), O, C> as GroupShape<Atom>>::parse_group::<T, __S>(stream)?;
+        Ok(Group {
+            open: shell.open,
+            slot,
+            close: shell.close,
+        })
     }
 }
 
@@ -139,7 +145,8 @@ where
 }
 
 /// Parses a delimited group whose content type the caller picks, yielding the content and the empty
-/// delimiter holder. This is what `#[derive(Parse)]` uses for a `#[group(..)]` field.
+/// delimiter holder. This is what `#[derive(Parse)]` uses for a `#[group(..)]` field, and what
+/// [`Group`]'s own [`Parse`] impl goes through.
 ///
 /// `Slot` is a method generic and the result is `(Slot, Self)`, so the obligation `FieldTy:
 /// GroupShape<Atom>` mentions neither the content type nor a projection — that is what lets a
@@ -220,6 +227,25 @@ where
         slot.unparse(sink)?;
         self.close.unparse(sink)
     }
+}
+
+/// The delimiter types of a group, whatever it holds: `O` and `C` of `Group<T, O, C>`.
+///
+/// Atom-free and implemented for every `Group`, so `<Group<(), O, C> as Delimiters>::Open` always
+/// normalises to `O`. It is how `#[propagate(group)]` reaches the delimiters an alias like
+/// [`GroupParen`] hides: it bounds them `Spanned` for the derived `Spanned`, and `Clone` for the
+/// derived `Unparse`, which writes the field through [`GroupUnparse`] on an empty group holding
+/// clones of them.
+pub trait Delimiters {
+    /// The opening delimiter.
+    type Open;
+    /// The closing delimiter.
+    type Close;
+}
+
+impl<T, O, C> Delimiters for Group<T, O, C> {
+    type Open = O;
+    type Close = C;
 }
 
 /// A `T` in parentheses: `( T )`.
