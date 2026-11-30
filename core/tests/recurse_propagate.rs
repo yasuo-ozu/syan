@@ -83,6 +83,10 @@ fn tokens(stream: impl IntoIterator<Item = proc_macro2::TokenTree>) -> String {
 }
 
 // ── `Group<T, O, C>` written out, by position ────────────────────────────────────────────────────
+//
+// Splitting a group into its content and delimiters works on the text source, where the delimiters
+// are characters, and only there; `#[propagate(group)]` (at the end of this file) is the spelling
+// that also works on a token source. These pin that positions and types reach a group's parts.
 
 #[syan::parse::recurse]
 mod group_type {
@@ -601,5 +605,137 @@ fn tuples_unparse() {
         Parse::parse(src.clone()).unwrap();
     let mut out = Vec::<proc_macro2::TokenTree>::new();
     list.unparse(&mut (&mut out)).unwrap();
+    assert_eq!(tokens(out), tokens(src));
+}
+
+// ── A whole group: `#[propagate(group)]` ─────────────────────────────────────────────────────────
+//
+// Splitting a group into its content and its two delimiters only works where the delimiters are
+// atoms. A token source holds `[..]` as one `TokenTree::Group`, which only the group's own impls
+// read and write, so `group` bounds the field's empty shell (`X<(), ..>`) on each derive's shell
+// trait instead. The shell names no content type and no hidden delimiter, so it works written out,
+// through an alias, and around content that needs splitting itself. Every shape below derives all
+// three traits and runs on both sources.
+
+#[syan::parse::recurse]
+mod whole_group {
+    use syan::literal::Integer;
+    use syan::nested::group::{Group, GroupBrace, GroupBracket, GroupParen};
+    use syan::nested::punctuated::Punctuated;
+    use syan::parse::{Parse, Unparse};
+    use syan::span::{Spanned, WithSpan};
+    use syan::symbol::{chars, Token};
+
+    /// `[1 2]`: the group type written out.
+    #[derive(Parse, Unparse, Spanned)]
+    pub struct Written<S: syan::span::Span> {
+        #[propagate(group)]
+        pub items:
+            Group<Vec<Item<S>>, WithSpan<chars::OpenBracket, S>, WithSpan<chars::CloseBracket, S>>,
+    }
+
+    /// `(1 2)`: through an alias that hides the delimiters.
+    #[derive(Parse, Unparse, Spanned)]
+    pub struct Aliased<S: syan::span::Span> {
+        #[propagate(group)]
+        pub items: GroupParen<Vec<Item<S>>, S>,
+    }
+
+    /// `{1, 2}`: content that needs splitting too, so its parts are listed after `group`.
+    #[derive(Parse, Unparse, Spanned)]
+    pub struct Listed<S: syan::span::Span> {
+        #[propagate(group, 0.0, 0.1)]
+        pub items: GroupBrace<Punctuated<Item<S>, Token![S => ,]>, S>,
+    }
+
+    /// `@[(1 2)]`: a group as the content of a `#[group]` field, where `group` travels into the
+    /// generated substruct.
+    #[derive(Parse, Unparse, Spanned)]
+    pub struct Nested<S: syan::span::Span> {
+        pub at: Token![S => @],
+        pub bracket: GroupBracket<(), S>,
+        #[group(self.bracket)]
+        #[propagate(group)]
+        pub inner: GroupParen<Vec<Item<S>>, S>,
+    }
+
+    #[derive(Parse, Unparse, Spanned)]
+    pub enum Item<S: syan::span::Span> {
+        Num(WithSpan<Integer, S>),
+        Written(Written<S>),
+        Aliased(Aliased<S>),
+        Listed(Listed<S>),
+        Nested(Nested<S>),
+    }
+}
+
+fn render_whole_group<S: syan::span::Span>(item: &whole_group::Item<S>) -> String {
+    let seq = |items: &[whole_group::Item<S>], sep: &str| {
+        items
+            .iter()
+            .map(render_whole_group)
+            .collect::<Vec<_>>()
+            .join(sep)
+    };
+    match item {
+        whole_group::Item::Num(n) => int(n).to_owned(),
+        whole_group::Item::Written(w) => format!("[{}]", seq(&w.items.slot, " ")),
+        whole_group::Item::Aliased(a) => format!("({})", seq(&a.items.slot, " ")),
+        whole_group::Item::Listed(l) => {
+            let items: Vec<String> = l.items.slot.iter().map(render_whole_group).collect();
+            format!("{{{}}}", items.join(", "))
+        }
+        whole_group::Item::Nested(n) => format!("@[({})]", seq(&n.inner.slot, " ")),
+    }
+}
+
+const WHOLE_GROUP_SRC: &str = "[1 (2 {3, [4]}) @[(5 6)] 7]";
+
+#[test]
+fn whole_group_parse_and_span() {
+    let item: whole_group::Item<Span> = Parse::parse(WHOLE_GROUP_SRC).unwrap();
+    assert_eq!(render_whole_group(&item), WHOLE_GROUP_SRC);
+    // A group's span is its delimiters', and `migrate` on the text source keeps the later one.
+    assert_eq!(item.span().loc, WHOLE_GROUP_SRC.len() - 1);
+    let whole_group::Item::Written(top) = &item else {
+        panic!("the outermost group is the written-out one");
+    };
+    let [_, whole_group::Item::Aliased(aliased), whole_group::Item::Nested(nested), _] =
+        &top.items.slot[..]
+    else {
+        panic!("expected `1 (..) @[..] 7` inside the outer group");
+    };
+    assert_eq!(aliased.span().loc, WHOLE_GROUP_SRC.find(") @").unwrap());
+    let whole_group::Item::Listed(listed) = &aliased.items.slot[1] else {
+        panic!("the parenthesised group holds `2 {{..}}`");
+    };
+    assert_eq!(listed.items.slot.len(), 2);
+    assert_eq!(listed.span().loc, WHOLE_GROUP_SRC.find('}').unwrap());
+    assert_eq!(nested.inner.slot.len(), 2);
+    assert_eq!(nested.span().loc, WHOLE_GROUP_SRC.find(")] ").unwrap() + 1);
+}
+
+#[test]
+fn whole_group_rejects_the_wrong_delimiter() {
+    let Err(err) = whole_group::Written::<Span>::parse("(1 2)") else {
+        panic!("a written-out bracket group does not take parentheses");
+    };
+    assert_eq!(err.span().loc, 0);
+}
+
+#[cfg(feature = "proc_macro2")]
+#[test]
+fn whole_group_unparse() {
+    use syan::parse::Unparse;
+    let src = template_quote::quote! { [1 (2 {3, [4]}) @[(5 6)] 7] };
+    let item: whole_group::Item<syan::source::proc_macro2::Span> =
+        Parse::parse(src.clone()).unwrap();
+    assert_eq!(render_whole_group(&item), WHOLE_GROUP_SRC);
+    let mut out = Vec::<proc_macro2::TokenTree>::new();
+    item.unparse(&mut (&mut out)).unwrap();
+    // One `TokenTree::Group` per group, as the token source reads them.
+    assert_eq!(out.len(), 1);
+    assert!(matches!(&out[0], proc_macro2::TokenTree::Group(g)
+        if g.delimiter() == proc_macro2::Delimiter::Bracket));
     assert_eq!(tokens(out), tokens(src));
 }

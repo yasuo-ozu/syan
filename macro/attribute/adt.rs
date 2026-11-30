@@ -196,12 +196,20 @@ pub(crate) trait Adt {
                     // so the spurious bound was satisfiable for syan's own holders — but not for a
                     // consumer-defined one, which need only implement `GroupShape`/`GroupUnparse`.
                     // `#[propagate]` moves the bound onto the types it lists (see `propagate.rs`).
-                    let bound_tys =
-                        propagated(field, field_ty).unwrap_or_else(|| vec![field_ty.clone()]);
-                    for bound_ty in bound_tys {
-                        where_predicates.push(parse_quote! {
-                            #bound_ty: #trait_fullpath
-                        });
+                    match propagated(field, field_ty) {
+                        None => where_predicates.push(parse_quote!(#field_ty: #trait_fullpath)),
+                        Some(Propagation { tys, shell }) => {
+                            for bound_ty in tys {
+                                where_predicates.push(parse_quote!(#bound_ty: #trait_fullpath));
+                            }
+                            // `group`: `Group<T, O, C>: Parse` holds through `Group<(), O, C>:
+                            // GroupShape`, which is all its delimiters need at any atom.
+                            if let Some(shell) = shell {
+                                where_predicates.push(parse_quote!(
+                                    #shell: #syan::nested::group::GroupShape<#tp_atom>
+                                ));
+                            }
+                        }
                     }
                     let to_parse_ty = field.ty.clone();
                     ret.extend(quote!(
@@ -328,12 +336,23 @@ pub(crate) trait Adt {
                     // pushed above; the extra `FieldTy: Unparse<Atom>` is not merely redundant but
                     // unsatisfiable at any atom for a holder like `Group<(), LParenTok, RParenTok>`,
                     // which has no generic `Unparse` impl.
-                    let bound_tys = propagated(field, field_ty)
-                        .unwrap_or_else(|| vec![peel_refs(field_ty).clone()]);
-                    for bound_ty in bound_tys {
-                        where_predicates.push(parse_quote! {
-                            #bound_ty: #trait_fullpath
-                        });
+                    match propagated(field, field_ty) {
+                        None => {
+                            let bound_ty = peel_refs(field_ty);
+                            where_predicates.push(parse_quote!(#bound_ty: #trait_fullpath));
+                        }
+                        Some(Propagation { tys, shell }) => {
+                            for bound_ty in tys {
+                                where_predicates.push(parse_quote!(#bound_ty: #trait_fullpath));
+                            }
+                            // `group`: `Group<T, O, C>: Unparse` holds through `Group<(), O, C>:
+                            // UnparseDelimited`, which a token source implements per delimiter.
+                            if let Some(shell) = shell {
+                                where_predicates.push(parse_quote!(
+                                    #shell: #syan::nested::group::UnparseDelimited<#tp_atom>
+                                ));
+                            }
+                        }
                     }
                     ret.extend(quote!(
                         <_ as #trait_fullpath>::unparse(#field_ident, #v_sink)?;
@@ -410,11 +429,25 @@ pub(crate) trait Adt {
                 // composite / bounded field types like `WithSpan<_, S>`. (For a bare unbounded type
                 // param, add_spanned_param_predicates already adds the matching bound — harmless dup.)
                 let field_ty = &field.ty;
-                let bound_tys =
-                    propagated(field, field_ty).unwrap_or_else(|| vec![field_ty.clone()]);
-                for bound_ty in bound_tys {
-                    where_predicates
-                        .push(parse_quote!(#bound_ty: #syan::span::Spanned<Span = #tp_span>));
+                let spanned: Path = parse_quote!(#syan::span::Spanned<Span = #tp_span>);
+                match propagated(field, field_ty) {
+                    None => where_predicates.push(parse_quote!(#field_ty: #spanned)),
+                    Some(Propagation { tys, shell }) => {
+                        for bound_ty in tys {
+                            where_predicates.push(parse_quote!(#bound_ty: #spanned));
+                        }
+                        // `group`: a group's span is its delimiters', so bound those, reached
+                        // through the shell so that an alias need not spell them.
+                        if let Some(shell) = shell {
+                            let delimiters: Path = parse_quote!(#syan::nested::group::Delimiters);
+                            where_predicates.push(parse_quote!(
+                                <#shell as #delimiters>::Open: #spanned
+                            ));
+                            where_predicates.push(parse_quote!(
+                                <#shell as #delimiters>::Close: #spanned
+                            ));
+                        }
+                    }
                 }
             }
             let ret = quote! {

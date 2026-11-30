@@ -5,6 +5,12 @@ use crate::span::WithSpan;
 use crate::symbol::chars as punct;
 /// Parses `T` between an opening and a closing delimiter. Reach for the [`GroupParen`],
 /// [`GroupBrace`] and [`GroupBracket`] aliases rather than naming `O` and `C` by hand.
+///
+/// Its [`Parse`] and [`Unparse`] impls go through the empty group `Group<(), O, C>`, which is
+/// [`GroupShape`] and [`UnparseDelimited`] for each atom that can hold a group: on a text source the
+/// delimiters are characters read and written around the content, on a token source the whole group
+/// is one `TokenTree::Group`. Inside a `#[recurse]` cycle, mark a field of this type
+/// `#[propagate(group)]` so that its bound is written on that empty group too.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Group<T, O, C> {
@@ -13,31 +19,20 @@ pub struct Group<T, O, C> {
     pub close: C,
 }
 
-// For a token source a delimited group is a *single* `TokenTree::Group`, not three tokens, so these
-// impls are hand-written per delimiter instead of derived. `Group` itself is atom-agnostic; only these
-// impls need the optional `proc_macro2` dependency.
+// For a token source a delimited group is a *single* `TokenTree::Group`, not three tokens, so the
+// token-source way of writing one is hand-written per delimiter. `Group` itself is atom-agnostic; only
+// these impls need the optional `proc_macro2` dependency. They coexist with the generic
+// `UnparseDelimited` impl below because no `chars` type is `Unparse` for any atom.
 #[cfg(feature = "proc_macro2")]
 macro_rules! impl_group_unparse_tt {
     ($open:ident, $close:ident, $delim:ident) => {
-        impl<T, S> Unparse<proc_macro2::TokenTree>
-            for Group<T, WithSpan<punct::$open, S>, WithSpan<punct::$close, S>>
-        where
-            T: Unparse<proc_macro2::TokenTree>,
-        {
-            fn unparse<E: crate::parse::unparse::Emitter<proc_macro2::TokenTree>>(
-                &self,
-                sink: &mut E,
-            ) -> Result<(), E::Error> {
-                emit_tt_group(&self.slot, proc_macro2::Delimiter::$delim, sink)
-            }
-        }
-
-        impl<S> GroupUnparse<proc_macro2::TokenTree>
+        impl<S> UnparseDelimited<proc_macro2::TokenTree>
             for Group<(), WithSpan<punct::$open, S>, WithSpan<punct::$close, S>>
         {
-            fn unparse_group<Slot, E>(
-                &self,
+            fn unparse_delimited<Slot, E>(
+                _open: &<Self as Delimiters>::Open,
                 slot: &Slot,
+                _close: &<Self as Delimiters>::Close,
                 sink: &mut E,
             ) -> Result<(), <E as crate::parse::unparse::Emitter<proc_macro2::TokenTree>>::Error>
             where
@@ -90,32 +85,53 @@ where
     }
 }
 
-impl<Atom: crate::span::Spanned, T, O, C> Parse<Atom> for Group<T, O, C>
+// The type form goes through the same two shell traits as the `#[group]` attribute form:
+// `Group<(), O, C>: GroupShape<Atom>` to parse and `Group<(), O, C>: UnparseDelimited<Atom>` to write.
+// Neither obligation mentions the content type, so `#[propagate(group)]` can hand them to a
+// `#[recurse]` cycle as they are, and whichever impl the atom has applies — the generic one reads
+// and writes the delimiters as atoms, the token source's takes or makes one `TokenTree::Group`.
+impl<Atom, T, O, C> Parse<Atom> for Group<T, O, C>
 where
     Atom: crate::span::Spanned,
+    Group<(), O, C>: GroupShape<Atom>,
     T: Parse<Atom>,
     T::Error: Into<ParseError<crate::span::SpanOf<Atom>>>,
-    O: Parse<Atom>,
-    O::Error: Into<ParseError<crate::span::SpanOf<Atom>>>,
-    C: Parse<Atom>,
-    C::Error: Into<ParseError<crate::span::SpanOf<Atom>>>,
 {
     type Error = ParseError<crate::span::SpanOf<Atom>>;
 
     fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
-        let open = O::parse_stream(&mut *stream).map_err(Into::into)?;
-        crate::parse::parse_stream::ParseStream::skip_sep(&mut *stream);
-        let slot = T::parse_stream(&mut *stream).map_err(Into::into)?;
-        crate::parse::parse_stream::ParseStream::skip_sep(&mut *stream);
-        let close = C::parse_stream(&mut *stream).map_err(Into::into)?;
-        Ok(Group { open, slot, close })
+        let (slot, shell) = <Group<(), O, C> as GroupShape<Atom>>::parse_group::<T, __S>(stream)?;
+        Ok(Group {
+            open: shell.open,
+            slot,
+            close: shell.close,
+        })
+    }
+}
+
+impl<Atom, T, O, C> Unparse<Atom> for Group<T, O, C>
+where
+    T: Unparse<Atom>,
+    Group<(), O, C>: UnparseDelimited<Atom>,
+{
+    fn unparse<E: crate::parse::unparse::Emitter<Atom>>(
+        &self,
+        sink: &mut E,
+    ) -> Result<(), E::Error> {
+        <Group<(), O, C> as UnparseDelimited<Atom>>::unparse_delimited(
+            &self.open,
+            &self.slot,
+            &self.close,
+            sink,
+        )
     }
 }
 
 /// Parses a delimited group whose content type the caller picks, yielding the content and the empty
-/// delimiter holder. This is what `#[derive(Parse)]` uses for a `#[group(..)]` field.
+/// delimiter holder. This is what `#[derive(Parse)]` uses for a `#[group(..)]` field, and what
+/// [`Group`]'s own [`Parse`] impl goes through.
 ///
 /// `Slot` is a method generic and the result is `(Slot, Self)`, so the obligation `FieldTy:
 /// GroupShape<Atom>` mentions neither the content type nor a projection — that is what lets a
@@ -135,7 +151,9 @@ pub trait GroupShape<Atom: crate::span::Spanned>: Sized {
 }
 
 /// The [`GroupShape`] counterpart for emitting: writes the delimited group back out around `slot`.
-/// Both the holder and the content are taken by reference, so nothing is cloned.
+/// Both the holder and the content are taken by reference, so nothing is cloned. This is what
+/// `#[derive(Unparse)]` uses for a `#[group(..)]` field; for `Group<(), O, C>` it forwards to
+/// [`UnparseDelimited`], which is where a new atom's way of writing a group goes.
 pub trait GroupUnparse<Atom> {
     /// Emit the delimiters around `slot`.
     fn unparse_group<Slot, E>(
@@ -180,8 +198,7 @@ where
 
 impl<Atom, O, C> GroupUnparse<Atom> for Group<(), O, C>
 where
-    O: Unparse<Atom>,
-    C: Unparse<Atom>,
+    Group<(), O, C>: UnparseDelimited<Atom>,
 {
     fn unparse_group<Slot, E>(
         &self,
@@ -192,9 +209,72 @@ where
         Slot: Unparse<Atom>,
         E: crate::parse::unparse::Emitter<Atom>,
     {
-        self.open.unparse(sink)?;
+        <Self as UnparseDelimited<Atom>>::unparse_delimited(&self.open, slot, &self.close, sink)
+    }
+}
+
+/// The delimiter types of a group, whatever it holds: `O` and `C` of `Group<T, O, C>`.
+///
+/// Atom-free and implemented for every `Group`, so `<Group<(), O, C> as Delimiters>::Open` always
+/// normalises to `O`. It is how [`UnparseDelimited`] names the delimiters of its `Self`, and how
+/// `#[propagate(group)]` reaches the delimiters an alias like [`GroupParen`] hides.
+pub trait Delimiters {
+    /// The opening delimiter.
+    type Open;
+    /// The closing delimiter.
+    type Close;
+}
+
+impl<T, O, C> Delimiters for Group<T, O, C> {
+    type Open = O;
+    type Close = C;
+}
+
+/// Writes a group's delimiters around `slot`, taking each part by reference wherever it lives.
+///
+/// Implemented by the empty group `Group<(), O, C>`, like [`GroupUnparse`], and for the same
+/// reason: `Group<(), O, C>: UnparseDelimited<Atom>` mentions no content type, so a `#[recurse]`
+/// cycle passes through it. Where [`GroupUnparse`] needs the empty holder itself, this takes the
+/// delimiters separately, which is what lets `Group<T, O, C>`'s own [`Unparse`] impl use it without
+/// cloning them into a holder. A generic impl writes open, content and close one after another; the
+/// token source writes the whole group as one `TokenTree::Group`.
+pub trait UnparseDelimited<Atom> {
+    /// Emit `open`, then `slot`, then `close`.
+    fn unparse_delimited<Slot, E>(
+        open: &<Self as Delimiters>::Open,
+        slot: &Slot,
+        close: &<Self as Delimiters>::Close,
+        sink: &mut E,
+    ) -> Result<(), <E as crate::parse::unparse::Emitter<Atom>>::Error>
+    where
+        // On the method, not the trait: as a supertrait it would put `Self: Delimiters` in every
+        // caller's where-clauses, and a where-clause candidate stops `<Self as Delimiters>::Open`
+        // normalising to the real delimiter type.
+        Self: Delimiters,
+        Slot: Unparse<Atom>,
+        E: crate::parse::unparse::Emitter<Atom>;
+}
+
+impl<Atom, O, C> UnparseDelimited<Atom> for Group<(), O, C>
+where
+    O: Unparse<Atom>,
+    C: Unparse<Atom>,
+{
+    // Spelled as the trait spells them; with no `Self: Delimiters` where-clause here they normalise
+    // to `&O` and `&C` in the body.
+    fn unparse_delimited<Slot, E>(
+        open: &<Self as Delimiters>::Open,
+        slot: &Slot,
+        close: &<Self as Delimiters>::Close,
+        sink: &mut E,
+    ) -> Result<(), <E as crate::parse::unparse::Emitter<Atom>>::Error>
+    where
+        Slot: Unparse<Atom>,
+        E: crate::parse::unparse::Emitter<Atom>,
+    {
+        open.unparse(sink)?;
         slot.unparse(sink)?;
-        self.close.unparse(sink)
+        close.unparse(sink)
     }
 }
 

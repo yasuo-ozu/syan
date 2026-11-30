@@ -1,0 +1,5 @@
+error: `group` appears twice in this `#[propagate(..)]`
+  --> tests/ui/recurse_propagate_group_twice.rs:11:31
+   |
+11 |         #[propagate(group, 0, group)]
+   |                               ^^^^^

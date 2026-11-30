@@ -112,7 +112,7 @@ fn check_propagate(items: &[Item]) {
             _ => continue,
         };
         for field in fields {
-            crate::attribute::propagated(field, &field.ty);
+            let _ = crate::attribute::propagated(field, &field.ty);
         }
     }
 }

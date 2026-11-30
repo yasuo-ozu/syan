@@ -17,7 +17,7 @@ use find::*;
 use substruct::*;
 
 pub(crate) use find::FindAttribute;
-pub(crate) use propagate::{propagated, reject_propagate_outside_recurse};
+pub(crate) use propagate::{propagated, reject_propagate_outside_recurse, Propagation};
 pub fn parse(
     ident: &Ident,
     generics: &Generics,

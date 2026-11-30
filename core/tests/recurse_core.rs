@@ -430,6 +430,8 @@ mod problems {
         t.compile_fail("tests/ui/recurse_propagate_out_of_range.rs");
         t.compile_fail("tests/ui/recurse_propagate_no_type_args.rs");
         t.compile_fail("tests/ui/recurse_propagate_non_path.rs");
+        t.compile_fail("tests/ui/recurse_propagate_group_twice.rs");
+        t.compile_fail("tests/ui/recurse_propagate_group_no_content.rs");
     }
 
     // When the first type parameter is not named `S`/`Span`, #[recurse] warns at that param's

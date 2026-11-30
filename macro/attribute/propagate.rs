@@ -7,6 +7,15 @@
 //! bound before decycle sees it: the derive writes one bound per listed type instead of the field's
 //! own, so nothing is left for the peel to drop.
 //!
+//! A `group` item is for a field whose type is a delimited group (`Group<T, O, C>` or an alias whose
+//! first argument is the content, like `GroupParen<T, S>`). Splitting such a field into its content
+//! and its two delimiters is wrong wherever the delimiters are not atoms: a token source holds a
+//! whole group as one `TokenTree::Group`, which only the group type's own impls know how to read and
+//! write. `group` bounds the field's *empty shell* instead — `X<(), ..>` — on the shell trait each
+//! derive goes through (`GroupShape` to parse, `UnparseDelimited` to write, the shell's
+//! `Delimiters` for a span). The shell names no content type, so decycle leaves it alone, and the
+//! delimiters an alias hides never have to be spelled.
+//!
 //! The attribute is only meaningful inside `#[recurse]`, which expands the structural derives
 //! itself and strips the attribute from the type it emits. The ordinary derive therefore only ever
 //! sees it outside one, and reports it ([`reject_propagate_outside_recurse`]).
@@ -22,10 +31,33 @@ enum Arg {
     Position { path: Vec<usize>, at: TokenStream },
     /// A type, bounded exactly as written.
     Type(Box<Type>),
+    /// `group`: bound the field type's empty shell — its first type argument replaced by `()` — on
+    /// each derive's shell trait.
+    Group { at: TokenStream },
+}
+
+/// What `#[propagate]` asks a field's bounds to be written on.
+pub(crate) struct Propagation {
+    /// Types bounded on the derive's own trait, `Ty: Tr<Atom>`.
+    pub tys: Vec<Type>,
+    /// With `group`: the field type's empty shell, bounded on the derive's shell trait instead.
+    pub shell: Option<Type>,
 }
 
 impl syn::parse::Parse for Arg {
     fn parse(input: ParseStream) -> Result<Self> {
+        // `group` alone, followed by `,` or the end of the list, is the keyword; `group<..>` or
+        // `group::X` stays a type.
+        if input.peek(Ident) {
+            let fork = input.fork();
+            let ident: Ident = fork.parse()?;
+            if ident == "group" && (fork.is_empty() || fork.peek(Token![,])) {
+                input.parse::<Ident>()?;
+                return Ok(Arg::Group {
+                    at: ident.to_token_stream(),
+                });
+            }
+        }
         // An integer literal is never a type, so the two forms cannot be confused.
         if !(input.peek(LitInt) || input.peek(LitFloat)) {
             return input.parse().map(Arg::Type);
@@ -75,13 +107,13 @@ impl syn::parse::Parse for Arg {
     }
 }
 
-/// The types `#[propagate]` asks the field's per-field bound to be written on, or `None` when the
-/// field has no `#[propagate]` (and so keeps the bound on its own type).
+/// What `#[propagate]` asks the field's per-field bound to be written on, or `None` when the field
+/// has no `#[propagate]` (and so keeps the bound on its own type).
 ///
 /// `ty` is the field type the derive is bounding. In an `Unparse` `#[group]` substruct that is
-/// `&'syan_substruct_ref FieldTy` — the derive's own reference, not the author's — so positions are
-/// resolved below it.
-pub(crate) fn propagated(field: &Field, ty: &Type) -> Option<Vec<Type>> {
+/// `&'syan_substruct_ref FieldTy` — the derive's own reference, not the author's — so positions and
+/// the `group` shell are resolved below it.
+pub(crate) fn propagated(field: &Field, ty: &Type) -> Option<Propagation> {
     let mut attrs = field
         .attrs
         .iter()
@@ -105,7 +137,7 @@ pub(crate) fn propagated(field: &Field, ty: &Type) -> Option<Vec<Type>> {
             if args.is_empty() {
                 abort!(
                     attr,
-                    "`#[propagate(..)]` needs at least one position or type; \
+                    "`#[propagate(..)]` needs at least one position, type or `group`; \
                      `#[propagate]` alone means position 0"
                 );
             }
@@ -114,14 +146,57 @@ pub(crate) fn propagated(field: &Field, ty: &Type) -> Option<Vec<Type>> {
         Meta::NameValue(_) => abort!(attr, "expected `#[propagate]` or `#[propagate(..)]`"),
     };
     let field_ty = strip_substruct_ref(ty);
-    Some(
-        args.into_iter()
-            .map(|arg| match arg {
-                Arg::Type(ty) => *ty,
-                Arg::Position { path, at } => resolve(field_ty, &path, &at),
-            })
-            .collect(),
-    )
+    let mut shell = None;
+    let mut tys = Vec::new();
+    for arg in &args {
+        match arg {
+            Arg::Type(ty) => tys.push((**ty).clone()),
+            Arg::Position { path, at } => tys.push(resolve(field_ty, path, at)),
+            Arg::Group { at } => {
+                if shell.is_some() {
+                    abort!(at, "`group` appears twice in this `#[propagate(..)]`");
+                }
+                shell = Some(empty_shell(field_ty, at));
+            }
+        }
+    }
+    // `group` alone stands for the whole group: its shell, and its content at position 0, as
+    // `#[propagate]` alone means position 0.
+    if shell.is_some() && tys.is_empty() {
+        tys.push(resolve(field_ty, &[0], &attr.to_token_stream()));
+    }
+    Some(Propagation { tys, shell })
+}
+
+/// `X<(), rest..>` for a field type `X<T, rest..>`: the group with its content replaced by `()`,
+/// which is the holder type a `#[group]` field would use and what every shell trait is implemented
+/// for.
+fn empty_shell(field_ty: &Type, at: &TokenStream) -> Type {
+    let fail = || -> ! {
+        abort!(
+            at,
+            "`#[propagate(group)]` needs a field type whose first type argument is the group's \
+             content, like `Group<T, O, C>` or `GroupParen<T, S>`; `{}` has none",
+            show(field_ty)
+        )
+    };
+    let mut shell = ungroup(field_ty).clone();
+    let Type::Path(TypePath { qself: None, path }) = &mut shell else {
+        fail()
+    };
+    let Some(PathArguments::AngleBracketed(args)) =
+        path.segments.last_mut().map(|seg| &mut seg.arguments)
+    else {
+        fail()
+    };
+    let Some(content) = args.args.iter_mut().find_map(|arg| match arg {
+        GenericArgument::Type(ty) => Some(ty),
+        _ => None,
+    }) else {
+        fail()
+    };
+    *content = parse_quote!(());
+    shell
 }
 
 /// Follow a position path into `field_ty`.
