@@ -430,9 +430,6 @@ mod problems {
         t.compile_fail("tests/ui/recurse_propagate_out_of_range.rs");
         t.compile_fail("tests/ui/recurse_propagate_no_type_args.rs");
         t.compile_fail("tests/ui/recurse_propagate_non_path.rs");
-        // A known limitation, pinned rather than supported: `Punctuated`'s `Parse` impl cannot be
-        // proved from split bounds (see the fixture's header). `Unparse`/`Spanned` work.
-        t.compile_fail("tests/ui/recurse_propagate_punctuated_parse.rs");
     }
 
     // When the first type parameter is not named `S`/`Span`, #[recurse] warns at that param's

@@ -201,12 +201,15 @@ pub fn symbol(input: TokenStream1) -> TokenStream1 {
 ///
 /// `#[propagate]` only applies inside a `#[recurse]` module; on an ordinary derive it is an error.
 ///
-/// **Limitation.** A wrapper whose `Parse::Error` is computed from its parameters' errors still fails
-/// `Parse`. `Punctuated` and tuples need `Item::Error: UnionWith<Punct::Error>`; once
-/// `Punct: Parse<A>` is a where-clause premise its `Error` is a rigid projection, and `UnionWith` only
-/// has impls for concrete error types. Their `Unparse` and `Spanned` work. A wrapper whose `Error` is
-/// a plain `ParseError<..>` works for all three traits, and `Group` for `Parse` and `Spanned` (it has
-/// no atom-generic `Unparse` impl to begin with).
+/// **Error types.** Once a part's bound is a where-clause premise, its `Parse::Error` is a rigid
+/// projection: all that is known about it is the `Into<ParseError<..>>` every `Parse::Error` carries.
+/// The crate's wrappers ask no more than that. `Punctuated` merges its item's and separator's errors
+/// with `UnionWith`, which takes any such right-hand side next to a `ParseError` (the item's error,
+/// when the item is a node of the cycle), and a tuple of two or more lifts each element's error into
+/// `ParseError`. So `Punctuated` and tuples work for all three traits, as does a wrapper whose `Error`
+/// is a plain `ParseError<..>`; `Group` works for `Parse` and `Spanned`, having no atom-generic
+/// `Unparse` impl to begin with. A wrapper of your own should likewise ask nothing of its
+/// parameters' errors beyond `Into`.
 ///
 /// # Preconditions
 ///

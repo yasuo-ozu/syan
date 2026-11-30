@@ -176,8 +176,8 @@ assert_eq!(l.items.slot.len(), 3);
 ```
 
 Positions count the arguments as written, so an alias like `GroupParen<T, S>` hides its delimiters
-from them; list those types by name. `Punctuated` and tuples can be unparsed and spanned this way, but
-not yet parsed. The `#[recurse]` docs have the details.
+from them; list those types by name. `Punctuated` and tuples are split the same way, for `Parse`,
+`Unparse` and `Spanned` alike. The `#[recurse]` docs have the details.
 
 ## Visitors
 

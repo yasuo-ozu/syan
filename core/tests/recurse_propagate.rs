@@ -20,8 +20,8 @@ use syan::span::Spanned;
 
 /// A two-parameter wrapper with a plain error type: an item and an optional trailing separator.
 ///
-/// Its `Parse::Error` is `ParseError`, not a projection of its parameters' errors, which is what lets
-/// its impl be proved from split bounds (see `punctuated` below for the shape that cannot).
+/// Its `Parse::Error` is a plain `ParseError`. `Punctuated` and tuples, below, are the wrappers whose
+/// error type is computed from their parameters' errors.
 pub mod pair {
     use syan::error::ParseError;
     use syan::parse::unparse::Emitter;
@@ -419,23 +419,23 @@ fn user_wrapper_by_type_unparse() {
     assert_eq!(tokens(out), tokens(src));
 }
 
-// ── `Punctuated`: `Unparse` and `Spanned` (plain field and `#[group]`) ───────────────────────────
+// ── `Punctuated` (plain field and `#[group]`) ───────────────────────────────────────────────────
 //
-// `Parse` is NOT derived here, because it does not compile: `Punctuated`'s impl needs
-// `Item::Error: UnionWith<Punct::Error>`, and once the separator's bound is a where-clause premise
-// its `Error` is a rigid projection that no `UnionWith` impl covers. `Unparse` and `Spanned` have no
-// error type in the way, so the split bounds prove `Punctuated`'s impls directly.
+// `Punctuated`'s `Parse::Error` is `<Item::Error as UnionWith<Punct::Error>>::Output`. Once the
+// separator's bound is a where-clause premise, its `Error` is a rigid projection, known only by the
+// `Into<ParseError<..>>` every `Parse::Error` carries; `UnionWith` takes any such right-hand side next
+// to a `ParseError`, so the union still resolves.
 
 #[syan::parse::recurse]
 mod punctuated {
     use syan::literal::Integer;
     use syan::nested::group::GroupBracket;
     use syan::nested::punctuated::Punctuated;
-    use syan::parse::Unparse;
+    use syan::parse::{Parse, Unparse};
     use syan::span::{Spanned, WithSpan};
     use syan::symbol::Token;
 
-    #[derive(Unparse, Spanned)]
+    #[derive(Parse, Unparse, Spanned)]
     pub struct List<S: syan::span::Span> {
         pub lt: Token![S => <],
         #[propagate(0, 1)]
@@ -443,7 +443,7 @@ mod punctuated {
         pub gt: Token![S => >],
     }
 
-    #[derive(Unparse, Spanned)]
+    #[derive(Parse, Unparse, Spanned)]
     pub struct Bracketed<S: syan::span::Span> {
         pub bracket: GroupBracket<(), S>,
         #[group(self.bracket)]
@@ -451,7 +451,7 @@ mod punctuated {
         pub items: Punctuated<Item<S>, Token![S => ,]>,
     }
 
-    #[derive(Unparse, Spanned)]
+    #[derive(Parse, Unparse, Spanned)]
     pub enum Item<S: syan::span::Span> {
         Num(WithSpan<Integer, S>),
         List(List<S>),
@@ -459,62 +459,37 @@ mod punctuated {
     }
 }
 
-/// `<1, [2, <3>]>`, built by hand since `Parse` is not derived; every token sits at the `loc` it
-/// would have in that text.
-fn punctuated_tree<S: syan::span::Span>(at: impl Fn(usize) -> S) -> punctuated::List<S> {
-    use punctuated::{Bracketed, Item, List};
-    use syan::literal::Integer;
-    use syan::nested::group::Group;
-    use syan::span::WithSpan;
-    fn tok<T: Default, S>(span: S) -> WithSpan<T, S> {
-        WithSpan {
-            slot: T::default(),
-            span,
-        }
-    }
-    let num = |value: &str, loc| {
-        Item::Num(WithSpan {
-            slot: Integer {
-                value: value.into(),
-                suffix: None,
-            },
-            span: at(loc),
-        })
+fn render_punctuated_item<S: syan::span::Span>(item: &punctuated::Item<S>) -> String {
+    let join = |items: &syan::nested::punctuated::Punctuated<punctuated::Item<S>, _>| {
+        items
+            .iter()
+            .map(render_punctuated_item)
+            .collect::<Vec<_>>()
+            .join(", ")
     };
-    let innermost = List {
-        lt: tok(at(8)),
-        items: [num("3", 9)].into_iter().collect(),
-        gt: tok(at(10)),
-    };
-    let bracketed = Bracketed {
-        bracket: Group {
-            open: tok(at(4)),
-            slot: (),
-            close: tok(at(11)),
-        },
-        items: [num("2", 5), Item::List(innermost)].into_iter().collect(),
-    };
-    List {
-        lt: tok(at(0)),
-        items: [num("1", 1), Item::Bracketed(bracketed)]
-            .into_iter()
-            .collect(),
-        gt: tok(at(12)),
+    match item {
+        punctuated::Item::Num(n) => int(n).to_owned(),
+        punctuated::Item::List(l) => format!("<{}>", join(&l.items)),
+        punctuated::Item::Bracketed(b) => format!("[{}]", join(&b.items)),
     }
 }
 
+const PUNCTUATED_SRC: &str = "<1, [2, <3>]>";
+
 #[test]
-fn punctuated_spanned() {
-    let at = |loc| Span {
-        line: 1,
-        col: loc + 1,
-        loc,
+fn punctuated_parse_and_span() {
+    let list: punctuated::List<Span> = Parse::parse(PUNCTUATED_SRC).unwrap();
+    assert_eq!(list.items.len(), 2);
+    let item = punctuated::Item::List(list);
+    assert_eq!(render_punctuated_item(&item), PUNCTUATED_SRC);
+    let punctuated::Item::List(list) = item else {
+        unreachable!()
     };
-    let list = punctuated_tree(at);
     assert_eq!(list.span().loc, 12);
     let punctuated::Item::Bracketed(b) = list.items.get(1).unwrap() else {
         panic!("the second item is the bracketed list");
     };
+    assert_eq!(b.items.len(), 2);
     assert_eq!(b.span().loc, 11);
 }
 
@@ -522,8 +497,109 @@ fn punctuated_spanned() {
 #[test]
 fn punctuated_unparse() {
     use syan::parse::Unparse;
-    let list = punctuated_tree(|_| syan::source::proc_macro2::Span::default());
+    let src = template_quote::quote! { <1, [2, <3>]> };
+    let list: punctuated::List<syan::source::proc_macro2::Span> =
+        Parse::parse(src.clone()).unwrap();
     let mut out = Vec::<proc_macro2::TokenTree>::new();
     list.unparse(&mut (&mut out)).unwrap();
-    assert_eq!(tokens(out), "<1,[2,<3>]>");
+    assert_eq!(tokens(out), tokens(src));
+}
+
+// ── Tuples, separator after and separator before (plain field and `#[group]`) ────────────────────
+//
+// A tuple of two or more lifts each element's error into `ParseError`, so a separator whose error
+// is a rigid projection works at either end of it.
+
+#[syan::parse::recurse]
+mod tuples {
+    use syan::literal::Integer;
+    use syan::nested::group::GroupBracket;
+    use syan::parse::{Parse, Unparse};
+    use syan::span::{Spanned, WithSpan};
+    use syan::symbol::Token;
+
+    /// `<1, 2,>`: every item followed by its comma.
+    #[derive(Parse, Unparse, Spanned)]
+    pub struct Trailing<S: syan::span::Span> {
+        pub lt: Token![S => <],
+        #[propagate(0.0, 0.1)]
+        pub items: Vec<(Item<S>, Token![S => ,])>,
+        pub gt: Token![S => >],
+    }
+
+    /// `[;1 ;2]`: every item preceded by `;`, the separator first this time.
+    #[derive(Parse, Unparse, Spanned)]
+    pub struct Leading<S: syan::span::Span> {
+        pub bracket: GroupBracket<(), S>,
+        #[group(self.bracket)]
+        #[propagate(Token![S => ;], Item<S>)]
+        pub items: Vec<(Token![S => ;], Item<S>)>,
+    }
+
+    #[derive(Parse, Unparse, Spanned)]
+    pub enum Item<S: syan::span::Span> {
+        Num(WithSpan<Integer, S>),
+        Trailing(Trailing<S>),
+        Leading(Leading<S>),
+    }
+}
+
+fn render_tuple_item<S: syan::span::Span>(item: &tuples::Item<S>) -> String {
+    match item {
+        tuples::Item::Num(n) => int(n).to_owned(),
+        tuples::Item::Trailing(t) => {
+            let items: Vec<String> = t
+                .items
+                .iter()
+                .map(|(item, _)| format!("{},", render_tuple_item(item)))
+                .collect();
+            format!("<{}>", items.join(" "))
+        }
+        tuples::Item::Leading(l) => {
+            let items: Vec<String> = l
+                .items
+                .iter()
+                .map(|(_, item)| format!(";{}", render_tuple_item(item)))
+                .collect();
+            format!("[{}]", items.join(" "))
+        }
+    }
+}
+
+const TUPLE_SRC: &str = "<1, [;2 ;<3,>],>";
+
+#[test]
+fn tuples_parse_and_span() {
+    let list: tuples::Trailing<Span> = Parse::parse(TUPLE_SRC).unwrap();
+    assert_eq!(list.items.len(), 2);
+    assert_eq!(list.span().loc, 15);
+    let tuples::Item::Leading(leading) = &list.items[1].0 else {
+        panic!("the second item is the `;`-led list");
+    };
+    assert_eq!(leading.items.len(), 2);
+    assert_eq!(leading.span().loc, 13);
+    let item = tuples::Item::Trailing(list);
+    assert_eq!(render_tuple_item(&item), TUPLE_SRC);
+}
+
+#[test]
+fn tuples_stop_at_a_missing_separator() {
+    // `2` has no comma after it, so its pair fails and the `Vec` stops before it: `>` is expected
+    // where `2` is.
+    let Err(err) = tuples::Trailing::<Span>::parse("<1, 2>") else {
+        panic!("`2` has no comma");
+    };
+    assert_eq!(err.span().loc, 4);
+}
+
+#[cfg(feature = "proc_macro2")]
+#[test]
+fn tuples_unparse() {
+    use syan::parse::Unparse;
+    let src = template_quote::quote! { <1, [;2 ;<3,>],> };
+    let list: tuples::Trailing<syan::source::proc_macro2::Span> =
+        Parse::parse(src.clone()).unwrap();
+    let mut out = Vec::<proc_macro2::TokenTree>::new();
+    list.unparse(&mut (&mut out)).unwrap();
+    assert_eq!(tokens(out), tokens(src));
 }
