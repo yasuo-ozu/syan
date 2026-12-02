@@ -174,8 +174,12 @@ so it works written out as `Group<T, O, C>`, through an alias, and on a token so
 group is one token. Other wrappers take positions in the field type, or types written out:
 `#[propagate(0, 1)]` on `Punctuated<Item<S>, WithSpan<chars::Comma, S>>` bounds the item and the
 comma, and `#[propagate(group, 0.0, 0.1)]` does the same for a `Punctuated` inside a group. Groups,
-`Punctuated` and tuples work for `Parse`, `Unparse` and `Spanned` alike. The `#[recurse]` docs have
-the details.
+`Punctuated` and tuples work for `Parse`, `Unparse` and `Spanned` alike, with the recursive type on
+either side: a `Punctuated` whose separators are the cycle works too. A cycle's `Parse::Error` is the
+union of the errors of every type it parses from outside the cycle, led by `ParseError` when the
+cycle can raise one of its own (a `#[joint]` field, a group, a tuple). It is `ParseError` as long as
+the first of them fails with `ParseError`, and `Infallible` for a cycle that cannot fail. The
+`#[recurse]` docs have the details.
 
 ## Visitors
 

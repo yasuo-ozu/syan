@@ -43,6 +43,7 @@ pub fn parse_derive(input: TokenStream1) -> TokenStream1 {
         random(),
         &syan,
         &trait_path,
+        None,
     );
     out.extend(rejected);
     out.into()
@@ -223,12 +224,60 @@ pub fn symbol(input: TokenStream1) -> TokenStream1 {
 ///
 /// **Error types.** Once a part's bound is a where-clause premise, its `Parse::Error` is a rigid
 /// projection: all that is known about it is the `Into<ParseError<..>>` every `Parse::Error` carries.
-/// The crate's wrappers ask no more than that. `Punctuated` merges its item's and separator's errors
-/// with `UnionWith`, which takes any such right-hand side next to a `ParseError` (the item's error,
-/// when the item is a node of the cycle), and a tuple of two or more lifts each element's error into
-/// `ParseError`. So `Punctuated`, tuples and groups work for all three traits, as does a wrapper whose
-/// `Error` is a plain `ParseError<..>`. A wrapper of your own should likewise ask nothing of its
-/// parameters' errors beyond `Into`.
+/// A tuple of two or more lifts each element's error into `ParseError`, so it asks no more than
+/// that. `Punctuated` merges its item's and separator's errors with `UnionWith`, which no impl can
+/// resolve with an unknown type on the left, so the cycle's own error type is built to cover it.
+///
+/// The **leaves** of a cycle are the types its members parse that are not, and do not mention, a
+/// member of the cycle: a plain field's type (an enum variant's included) as much as a part a
+/// `#[propagate(..)]` lists. A `#[group]` holder is parsed through `GroupShape`, not `Parse`, so it
+/// is none. Every member of one cycle (strongly connected component) gets the same `Parse::Error`,
+/// the `UnionWith` fold of the leaves' errors,
+///
+/// ```text
+/// U = <<E1 as UnionWith<E2>>::Output as UnionWith<E3>>::Output ..   // Ei = <Leaf_i as Parse<A>>::Error
+/// ```
+///
+/// in a fixed order: members as declared, each one's own fields in order, then its `#[group]`
+/// contents, each leaf once. **`ParseError<SpanOf<A>>` leads the fold** when the cycle can fail with
+/// a `ParseError` no leaf accounts for: a `#[joint]` or `#[alone]` field, a `#[group]` holder, or a
+/// member inside a wrapper whose error is fixed to `ParseError` (a tuple of two or more, a group,
+/// `Joint`, `Unordered`, or any wrapper but `Box`, `Vec`, `VecDeque`, `HashSet`, `BTreeSet`,
+/// `[T; N]`, `Attempt`, `WithSpan`, `Option`, `Result`, `PhantomData` and `Punctuated`). A cycle
+/// with no leaves keeps the universal `ParseError<SpanOf<A>>`.
+///
+/// The body runs over `U` throughout: a field whose type is a leaf has its error lifted along the
+/// fold (`UnionWith::use_right` at its own step, `use_left` after), and every other field's error,
+/// a member's or a wrapper's around one, converts into `U`. Each member carries the premises that
+/// make that hold, naming leaves only, never a member, so they add no cycle: every leaf's
+/// `Leaf: Parse<A>`, the fold's own steps, `U: Into<ParseError<..>>`, and `U: UnionWith<U>`; with
+/// `ParseError` in the fold, `ParseError<..>: Into<U>`; with a member inside `Option`, `Result` or
+/// `PhantomData`, `Infallible: Into<U>`. A `#[propagate]`d leaf, the only kind a wrapper can hold
+/// next to a member, also gets `Ei: UnionWith<U>` and `U: UnionWith<Ei>`. Each union's `Output`
+/// converts into both `ParseError<..>` and `U`. So `Punctuated<Leaf, Member>`,
+/// `Punctuated<Member, Leaf>` and `Punctuated<Member, Member>` all work in any member. Under
+/// `#[recurse(structural)]`, whose engine keeps a bound on a member as it is written, that bound is
+/// written `Member: Parse<A, Error = U>`, so a member's error is `U` there too; the default engine
+/// needs no such help.
+///
+/// What `U` is at a concrete atom follows from the leaves, and the **first entry of the fold decides
+/// most**:
+///
+/// - **`ParseError` first**, whether it leads the fold or a leaf such as a `Token![..]` or an
+///   `Integer` comes first: `U` is `ParseError`, since `ParseError` takes on its right anything
+///   convertible into it. A later leaf with an error of its own is asked for nothing beyond the
+///   `Into<ParseError<..>>` every `Parse::Error` has, unless it is `#[propagate]`d: then it must also
+///   union with `ParseError` both ways (`MyError: UnionWith<ParseError<S>>`).
+/// - **A custom error first**, with no `ParseError` leading the fold: the fold starts from it, so it
+///   must union with the next leaf's error (`MyError: UnionWith<ParseError<S>>` when that one is
+///   `ParseError`). Put such a field after a `ParseError` one, or give its error that impl.
+/// - **Every leaf with the same custom error**, and nothing raising a `ParseError`: `U` is that
+///   error, which then only has to union with itself.
+/// - **`Infallible` leaves** drop out (`Infallible ∪ E` is `E`). A cycle whose leaves are all
+///   `Infallible`, with no `ParseError` source, cannot fail: `U` is `Infallible`.
+///
+/// A wrapper of your own around a member counts as a `ParseError` source; it should ask nothing of
+/// its parameters' errors beyond `Into`.
 ///
 /// # Preconditions
 ///

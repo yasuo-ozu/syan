@@ -426,9 +426,9 @@ fn user_wrapper_by_type_unparse() {
 // ── `Punctuated` (plain field and `#[group]`) ───────────────────────────────────────────────────
 //
 // `Punctuated`'s `Parse::Error` is `<Item::Error as UnionWith<Punct::Error>>::Output`. Once the
-// separator's bound is a where-clause premise, its `Error` is a rigid projection, known only by the
-// `Into<ParseError<..>>` every `Parse::Error` carries; `UnionWith` takes any such right-hand side next
-// to a `ParseError`, so the union still resolves.
+// separator's bound is a where-clause premise, its `Error` is a rigid projection, known only by its
+// bounds. The item is a cycle member, whose error is the cycle's leaf fold `U`, and every member
+// carries `U: UnionWith<E_comma>` for the `#[propagate]`d comma, so the union still resolves.
 
 #[syan::parse::recurse]
 mod punctuated {
@@ -504,6 +504,88 @@ fn punctuated_unparse() {
     let src = template_quote::quote! { <1, [2, <3>]> };
     let list: punctuated::List<syan::source::proc_macro2::Span> =
         Parse::parse(src.clone()).unwrap();
+    let mut out = Vec::<proc_macro2::TokenTree>::new();
+    list.unparse(&mut (&mut out)).unwrap();
+    assert_eq!(tokens(out), tokens(src));
+}
+
+// ── `Punctuated` with the cycle in its separators (plain field and `#[group]`) ──────────────────────
+//
+// The other way round: the item is the non-cycle part and the separator is a cycle node, so the
+// item's rigid error is on the LEFT of `Punctuated`'s `UnionWith`. No impl can match an unknown type
+// there. What makes it resolve is the cycle's own error type: every member's `Parse::Error` is the
+// `UnionWith` fold `U` of the cycle's leaves (the non-member types it parses: the brackets, the
+// comma and the item), and every member carries `E_item: UnionWith<U>` for the `#[propagate]`d item,
+// which is exactly what `Punctuated<Leaf, Member>` asks.
+
+#[syan::parse::recurse]
+mod punctuated_leaf_item {
+    use syan::literal::Integer;
+    use syan::nested::group::GroupBracket;
+    use syan::nested::punctuated::Punctuated;
+    use syan::parse::{Parse, Unparse};
+    use syan::span::{Spanned, WithSpan};
+    use syan::symbol::Token;
+
+    #[derive(Parse, Unparse, Spanned)]
+    pub struct List<S: syan::span::Span> {
+        pub lt: Token![S => <],
+        #[propagate(0, 1)]
+        pub items: Punctuated<WithSpan<Integer, S>, Sep<S>>,
+        pub gt: Token![S => >],
+    }
+
+    #[derive(Parse, Unparse, Spanned)]
+    pub struct Bracketed<S: syan::span::Span> {
+        pub bracket: GroupBracket<(), S>,
+        #[group(self.bracket)]
+        #[propagate(WithSpan<Integer, S>, Sep<S>)]
+        pub items: Punctuated<WithSpan<Integer, S>, Sep<S>>,
+    }
+
+    /// Between two numbers: a comma, or a whole list.
+    #[derive(Parse, Unparse, Spanned)]
+    pub enum Sep<S: syan::span::Span> {
+        Comma(Token![S => ,]),
+        List(List<S>),
+        Bracketed(Bracketed<S>),
+    }
+}
+
+/// The numbers of a list, its separators' numbers left out.
+fn leaf_item_numbers<S: syan::span::Span>(
+    items: &syan::nested::punctuated::Punctuated<
+        syan::span::WithSpan<syan::literal::Integer, S>,
+        punctuated_leaf_item::Sep<S>,
+    >,
+) -> Vec<&str> {
+    items.iter().map(int).collect()
+}
+
+const PUNCTUATED_LEAF_ITEM_SRC: &str = "<1, 2 <3, 4> 5 [6 <7> 8] 9>";
+
+#[test]
+fn punctuated_leaf_item_parse_and_span() {
+    let list: punctuated_leaf_item::List<Span> = Parse::parse(PUNCTUATED_LEAF_ITEM_SRC).unwrap();
+    // `<3, 4>` and `[6 <7> 8]` are separators, so the top list holds only these four.
+    assert_eq!(leaf_item_numbers(&list.items), ["1", "2", "5", "9"]);
+    assert_eq!(list.span().loc, PUNCTUATED_LEAF_ITEM_SRC.len() - 1);
+}
+
+#[test]
+fn punctuated_leaf_item_rejects_a_bad_separator() {
+    // `;` is no separator, so the list ends after `1` and `>` is missing.
+    assert!(punctuated_leaf_item::List::<Span>::parse("<1; 2>").is_err());
+}
+
+#[cfg(feature = "proc_macro2")]
+#[test]
+fn punctuated_leaf_item_tokens() {
+    use syan::parse::Unparse;
+    let src = template_quote::quote! { <1, 2 <3, 4> 5 [6 <7> 8] 9> };
+    let list: punctuated_leaf_item::List<syan::source::proc_macro2::Span> =
+        Parse::parse(src.clone()).unwrap();
+    assert_eq!(leaf_item_numbers(&list.items), ["1", "2", "5", "9"]);
     let mut out = Vec::<proc_macro2::TokenTree>::new();
     list.unparse(&mut (&mut out)).unwrap();
     assert_eq!(tokens(out), tokens(src));

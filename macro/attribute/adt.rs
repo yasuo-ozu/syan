@@ -82,6 +82,200 @@ fn substruct_items(
     }
 }
 
+/// One leaf of a `#[recurse]` cycle: a type the cycle's members parse that is not, and does not
+/// mention, a cycle member.
+pub(crate) struct ErrorLeaf {
+    pub ty: Type,
+    /// Listed by a `#[propagate(..)]`, so a wrapper may hold it next to a cycle member, and its
+    /// error has to union with the cycle's in either order.
+    pub in_wrapper: bool,
+}
+
+/// What `#[recurse]` hands each `Parse` derive of one cycle so that they all agree on its error
+/// type. See [`LeafErrorFold`].
+pub(crate) struct CycleErrors {
+    pub leaves: Vec<ErrorLeaf>,
+    /// Some member can fail with a `ParseError` that is no leaf's: the derive's own (`#[joint]`,
+    /// `#[alone]`, a `#[group]` holder), or one a wrapper around a member fixes (a tuple, a group).
+    pub parse_error: bool,
+    /// Some member holds another inside a wrapper that cannot fail (`Option`, `Result`,
+    /// `PhantomData`), whose `Infallible` the body has to lift.
+    pub infallible: bool,
+    /// The cycle's members, when a bound on one of them must state its error type
+    /// (`Member: Parse<A, Error = U>`): decycle's structural engine keeps such a *bare* member bound
+    /// in the where-clause the body is checked under, where it would otherwise hide the member's
+    /// impl and leave `<Member as Parse<A>>::Error` rigid.
+    pub bind_members: Option<std::collections::HashSet<String>>,
+}
+
+/// The error type of a `#[recurse]` cycle member's `Parse` impl: the [`UnionWith`] fold `U` of its
+/// cycle's **leaf** errors (see [`ErrorLeaf`]), with `ParseError` first when the cycle can raise one
+/// of its own ([`CycleErrors::parse_error`]).
+///
+/// Every member of one cycle gets the same fold. Inside a member's body a leaf's error is rigid (its
+/// `Parse` bound is a premise), and so is `U`. The body runs over `U`: a field whose type is a leaf
+/// is lifted along the fold ([`Self::lift`]), any other field through `Into<U>`. The premises pushed
+/// here make that hold, and name leaf types only, never a member, so they add no cycle:
+///
+/// - every leaf's `Parse` bound and the fold's own steps;
+/// - `U: Into<ParseError<..>>`, which `Parse::Error` requires, and, with `ParseError` in the fold,
+///   `ParseError<..>: Into<U>`; with a member behind a wrapper that cannot fail, `Infallible: Into<U>`;
+/// - the unions a wrapper such as `Punctuated` asks for, with their `Output` convertible into both
+///   `ParseError` (the wrapper's own requirement) and `U` (the body's): `Punctuated<Member, Member>`
+///   needs `U: UnionWith<U>`, and, for a leaf a wrapper may hold next to a member only,
+///   `Punctuated<Leaf, Member>` needs `E_leaf: UnionWith<U>` and `Punctuated<Member, Leaf>` needs
+///   `U: UnionWith<E_leaf>`. A plain leaf gets none of the per-leaf unions, so a leaf with an error
+///   type of its own is asked for no `UnionWith` impl it does not need.
+///
+/// [`UnionWith`]: https://docs.rs/syan/latest/syan/error/trait.UnionWith.html
+pub(crate) struct LeafErrorFold<'l> {
+    leaves: &'l [ErrorLeaf],
+    /// `<Leaf as Parse<Atom>>::Error`, one per leaf, in order.
+    errors: Vec<Type>,
+    /// What is folded, in order: `ParseError` first when the cycle raises one of its own, then
+    /// `errors`.
+    chain: Vec<Type>,
+    /// `chain[..=i]` folded, for every `i`; the last is `U`.
+    prefixes: Vec<Type>,
+    with_parse_error: bool,
+    with_infallible: bool,
+    trait_fullpath: Path,
+    union_with: Path,
+    parse_error: Type,
+}
+
+impl<'l> LeafErrorFold<'l> {
+    /// `None` without leaves: the impl keeps the universal `ParseError`.
+    pub fn new(
+        syan: &Path,
+        trait_fullpath: &Path,
+        parse_error: &Type,
+        cycle: Option<&'l CycleErrors>,
+    ) -> Option<Self> {
+        let cycle = cycle.filter(|c| !c.leaves.is_empty())?;
+        let union_with: Path = parse_quote!(#syan::error::UnionWith);
+        let errors: Vec<Type> = cycle
+            .leaves
+            .iter()
+            .map(|leaf| {
+                let ty = &leaf.ty;
+                parse_quote!(<#ty as #trait_fullpath>::Error)
+            })
+            .collect();
+        let chain: Vec<Type> = cycle
+            .parse_error
+            .then(|| parse_error.clone())
+            .into_iter()
+            .chain(errors.iter().cloned())
+            .collect();
+        let mut prefixes = vec![chain[0].clone()];
+        for next in &chain[1..] {
+            let acc = prefixes.last().unwrap();
+            prefixes.push(parse_quote!(<#acc as #union_with<#next>>::Output));
+        }
+        Some(Self {
+            leaves: &cycle.leaves,
+            errors,
+            chain,
+            prefixes,
+            with_parse_error: cycle.parse_error,
+            with_infallible: cycle.infallible,
+            trait_fullpath: trait_fullpath.clone(),
+            union_with,
+            parse_error: parse_error.clone(),
+        })
+    }
+
+    /// `U`, the whole fold.
+    pub fn union(&self) -> &Type {
+        self.prefixes.last().unwrap()
+    }
+
+    /// A function lifting the error of a field of type `ty` into `U` along the fold, when `ty` is a
+    /// leaf: `use_right` at the leaf's own step (none for the first), `use_left` at every later one.
+    pub fn lift(&self, ty: &Type) -> Option<TokenStream> {
+        let spelling = quote!(#ty).to_string();
+        let leaf = self.leaves.iter().position(|leaf| {
+            let ty = &leaf.ty;
+            quote!(#ty).to_string() == spelling
+        })?;
+        let at = leaf + usize::from(self.with_parse_error);
+        let union_with = &self.union_with;
+        let mut lifted = quote!(__syan_error);
+        if at > 0 {
+            let (acc, next) = (&self.prefixes[at - 1], &self.chain[at]);
+            lifted = quote!(<#acc as #union_with<#next>>::use_right(#lifted));
+        }
+        for step in at + 1..self.chain.len() {
+            let (acc, next) = (&self.prefixes[step - 1], &self.chain[step]);
+            lifted = quote!(<#acc as #union_with<#next>>::use_left(#lifted));
+        }
+        Some(quote!(|__syan_error| #lifted))
+    }
+
+    /// Every premise the fold needs, deduplicated by spelling.
+    pub fn push_premises(&self, where_predicates: &mut Punctuated<WherePredicate, Token![,]>) {
+        use quote::ToTokens;
+        let union = self.union();
+        let Self {
+            leaves,
+            errors,
+            chain,
+            prefixes,
+            with_parse_error,
+            with_infallible,
+            trait_fullpath,
+            union_with,
+            parse_error,
+        } = self;
+        let into = |ty: &Type| -> Path { parse_quote!(::core::convert::Into<#ty>) };
+        let (into_parse_error, into_union) = (into(parse_error), into(union));
+        let mut premises: Vec<WherePredicate> = Vec::new();
+        // The leaves themselves: `U` projects through each, and a member that does not itself
+        // reach a leaf still names it in `U`.
+        for leaf in leaves.iter() {
+            let ty = &leaf.ty;
+            premises.push(parse_quote!(#ty: #trait_fullpath));
+        }
+        // The fold's own steps.
+        for (acc, next) in prefixes.iter().zip(&chain[1..]) {
+            premises.push(parse_quote!(#acc: #union_with<#next>));
+        }
+        // `Parse::Error` must convert into the universal error; what the body raises itself, or a
+        // wrapper fixes, must convert into `U`.
+        premises.push(parse_quote!(#union: #into_parse_error));
+        if *with_parse_error {
+            premises.push(parse_quote!(#parse_error: #into_union));
+        }
+        if *with_infallible {
+            premises.push(parse_quote!(::core::convert::Infallible: #into_union));
+        }
+        // A wrapper combining a leaf with a member (either side), or two members.
+        let mut pair = |lhs: &Type, rhs: &Type| {
+            premises.push(parse_quote!(#lhs: #union_with<#rhs>));
+            let output: Type = parse_quote!(<#lhs as #union_with<#rhs>>::Output);
+            premises.push(parse_quote!(#output: #into_parse_error));
+            premises.push(parse_quote!(#output: #into_union));
+        };
+        for (leaf, error) in leaves.iter().zip(errors) {
+            if leaf.in_wrapper {
+                pair(error, union);
+                pair(union, error);
+            }
+        }
+        pair(union, union);
+        let mut seen: std::collections::HashSet<String> = where_predicates
+            .iter()
+            .map(|p| p.to_token_stream().to_string())
+            .collect();
+        for premise in premises {
+            if seen.insert(premise.to_token_stream().to_string()) {
+                where_predicates.push(premise);
+            }
+        }
+    }
+}
+
 pub(crate) trait Adt {
     fn all_fields(&self) -> Vec<&Field>;
 
@@ -100,6 +294,8 @@ pub(crate) trait Adt {
         f: impl FnMut(&[(Member, Ident, &Field)], Option<&Ident>) -> TokenStream,
     ) -> TokenStream;
 
+    /// `cycle` is `None` except for a member of a `#[recurse]` cycle, whose `Error` is then the
+    /// `UnionWith` fold of the cycle's leaves (see [`LeafErrorFold`]).
     fn extract_parse(
         &self,
         syan: &Path,
@@ -107,6 +303,7 @@ pub(crate) trait Adt {
         ident: &Ident,
         nonce: u64,
         trait_path: &Path,
+        cycle: Option<&CycleErrors>,
     ) -> TokenStream {
         let (tp_atom, trait_fullpath, generic_params, ty_generics) =
             atom_impl_header(generics, trait_path);
@@ -128,8 +325,48 @@ pub(crate) trait Adt {
         // `ParseError` is generic over the span now, and the span of an error raised while parsing
         // `Atom` is `<Atom as Spanned>::Span`. `Atom: Spanned` is already a bound of this impl
         // (pushed a few lines above), so the projection is in scope for free.
-        let tp_error_final: Type =
+        let parse_error: Type =
             parse_quote!(#syan::error::ParseError<#syan::span::SpanOf<#tp_atom>>);
+        // A cycle member's body runs over the cycle's error type, every other over `ParseError`.
+        let fold = LeafErrorFold::new(syan, &trait_fullpath, &parse_error, cycle);
+        let tp_error_final: Type = match &fold {
+            Some(fold) => fold.union().clone(),
+            None => parse_error.clone(),
+        };
+        // What a field's failure becomes: lifted along the fold when its type is a leaf, converted
+        // otherwise (a member, or a wrapper around one, resolves to the cycle's error type itself).
+        let lift_field = |ty: &Type| -> TokenStream {
+            match fold.as_ref().and_then(|fold| fold.lift(ty)) {
+                Some(lift) => lift,
+                // Spelled in full: `Into::into` alone leaves the source as an un-normalised
+                // projection and both `From<Infallible>` and the reflexive `From<T> for T` look
+                // applicable (E0283). The bound that makes this hold is on `Parse::Error` itself
+                // (or, in a cycle, a premise), so use `Into`, not `From` — the compiler will not
+                // run the blanket backwards.
+                None => quote!(
+                    <<#ty as #trait_fullpath>::Error as ::core::convert::Into<#tp_error_final>>::into
+                ),
+            }
+        };
+        // A failure the derive raises itself, always a `ParseError`.
+        let lift_own = quote!(<#parse_error as ::core::convert::Into<#tp_error_final>>::into);
+        // A field's `Parse` bound; on a bare cycle member, with the cycle's error type stated where
+        // the engine asks for it (see `CycleErrors::bind_members`).
+        let parse_bound = |ty: &Type| -> WherePredicate {
+            let bare_member = |members: &std::collections::HashSet<String>| match ty {
+                Type::Path(TypePath { qself: None, path }) => path
+                    .segments
+                    .last()
+                    .is_some_and(|seg| members.contains(&seg.ident.to_string())),
+                _ => false,
+            };
+            match (&fold, cycle.and_then(|c| c.bind_members.as_ref())) {
+                (Some(_), Some(members)) if bare_member(members) => parse_quote!(
+                    #ty: #trait_path<#tp_atom, Error = #tp_error_final>
+                ),
+                _ => parse_quote!(#ty: #trait_fullpath),
+            }
+        };
         let mut substructs: Vec<ItemStruct> = Vec::new();
 
         let field_phantom: Ident = parse_quote!(_syan_phantom);
@@ -182,13 +419,13 @@ pub(crate) trait Adt {
                             #field_phantom: _
                         }, #field_ident) = ::core::result::Result::map_err(
                             <#field_ty as #group_shape>::parse_group::<#slot_ty, _>(&mut *#v_stream),
-                            ::core::convert::identity,
+                            #lift_own,
                         )?;
                     ));
 
                     substructs.push(substruct);
                     where_predicates.push(parse_quote!(#field_ty: #group_shape));
-                    where_predicates.push(parse_quote!(#slot_ty: #trait_fullpath));
+                    where_predicates.push(parse_bound(&slot_ty));
                 } else {
                     // Mirror of the `Unparse` side: only a field that really is parsed gets the
                     // bound. A `#[group(..)]` holder is built by `GroupShape::parse_group`, covered
@@ -197,10 +434,10 @@ pub(crate) trait Adt {
                     // consumer-defined one, which need only implement `GroupShape`/`GroupUnparse`.
                     // `#[propagate]` moves the bound onto the types it lists (see `propagate.rs`).
                     match propagated(field, field_ty) {
-                        None => where_predicates.push(parse_quote!(#field_ty: #trait_fullpath)),
+                        None => where_predicates.push(parse_bound(field_ty)),
                         Some(Propagation { tys, shell }) => {
                             for bound_ty in tys {
-                                where_predicates.push(parse_quote!(#bound_ty: #trait_fullpath));
+                                where_predicates.push(parse_bound(&bound_ty));
                             }
                             // `group`: `Group<T, O, C>: Parse` holds through `Group<(), O, C>:
                             // GroupShape`, which is all its delimiters need at any atom.
@@ -212,11 +449,15 @@ pub(crate) trait Adt {
                         }
                     }
                     let to_parse_ty = field.ty.clone();
+                    let lift = lift_field(&to_parse_ty);
                     ret.extend(quote!(
                         #(if let Some(spacing) = spacing) {
-                            let #field_ident = #syan::parse::parse_stream::ParseStream::validate_spacing(
-                                &mut *#v_stream,
-                                #{spacing == Spacing::Joint}
+                            let #field_ident = ::core::result::Result::map_err(
+                                #syan::parse::parse_stream::ParseStream::validate_spacing(
+                                    &mut *#v_stream,
+                                    #{spacing == Spacing::Joint}
+                                ),
+                                #lift_own,
                             )?;
                         }
                         #(if spacing.is_none()) {
@@ -224,13 +465,7 @@ pub(crate) trait Adt {
                         }
                         let #field_ident = ::core::result::Result::map_err(
                             <#to_parse_ty as #trait_fullpath>::parse_stream(&mut *#v_stream),
-                            // Spelled in full: `Into::into` alone leaves the source as an
-                            // un-normalised projection and both `From<Infallible>` and the
-                            // reflexive `From<T> for T` look applicable (E0283). The bound that
-                            // makes this hold is on `Parse::Error` itself, so use `Into`, not
-                            // `From` — the compiler will not run the blanket backwards.
-                            <<#to_parse_ty as #trait_fullpath>::Error
-                                as ::core::convert::Into<#tp_error_final>>::into,
+                            #lift,
                         )?;
                     ));
                 }
@@ -238,9 +473,12 @@ pub(crate) trait Adt {
             ret
         });
         let substruct_defs = substruct_items(&substructs, |data_struct, generics, ident| {
-            data_struct.extract_parse(syan, generics, ident, nonce, trait_path)
+            data_struct.extract_parse(syan, generics, ident, nonce, trait_path, cycle)
         });
         append_user_where_predicates(&mut where_predicates, generics);
+        if let Some(fold) = &fold {
+            fold.push_premises(&mut where_predicates);
+        }
         quote! {
             #substruct_defs
             #[automatically_derived]
