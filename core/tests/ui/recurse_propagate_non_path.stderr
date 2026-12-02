@@ -1,0 +1,5 @@
+error: `#[propagate]` cannot select position 0: `[Integer; 2]` is not a path type or a tuple. List the types to bound instead, e.g. `#[propagate(Item<S>)]`
+  --> tests/ui/recurse_propagate_non_path.rs:11:21
+   |
+11 |         #[propagate(0)]
+   |                     ^

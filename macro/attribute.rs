@@ -8,6 +8,7 @@ use template_quote::quote;
 
 mod adt;
 mod find;
+mod propagate;
 mod substruct;
 // `pub(crate)` so the `#[recurse]` decycle path (feature `recurse-decycle`) can reach `adt::Adt`
 // (`Adt::extract_parse_dyn`) — a re-export, so it is never "unused" regardless of feature.
@@ -16,6 +17,7 @@ use find::*;
 use substruct::*;
 
 pub(crate) use find::FindAttribute;
+pub(crate) use propagate::{propagated, reject_propagate_outside_recurse, Propagation};
 pub fn parse(
     ident: &Ident,
     generics: &Generics,
@@ -23,12 +25,15 @@ pub fn parse(
     nonce: u64,
     syan: &Path,
     trait_path: &Path,
+    cycle: Option<&CycleErrors>,
 ) -> TokenStream {
     match input {
         Data::Struct(data_struct) => {
-            data_struct.extract_parse(syan, generics, ident, nonce, trait_path)
+            data_struct.extract_parse(syan, generics, ident, nonce, trait_path, cycle)
         }
-        Data::Enum(data_enum) => data_enum.extract_parse(syan, generics, ident, nonce, trait_path),
+        Data::Enum(data_enum) => {
+            data_enum.extract_parse(syan, generics, ident, nonce, trait_path, cycle)
+        }
         _ => abort!(ident, "Bad data"),
     }
 }

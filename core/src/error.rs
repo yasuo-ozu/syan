@@ -205,6 +205,20 @@ impl<S: Span> From<Infallible> for ParseError<S> {
 ///
 /// Reach for it where a parse has two independent failure sources — the item and the separator of a
 /// [`Punctuated`](crate::nested::punctuated::Punctuated), say — and either may be [`Infallible`].
+///
+/// The left-hand side is the one that has to be known: [`ParseError`] or [`Infallible`]. The
+/// right-hand side may be any error, so long as it fits the left — anything convertible into
+/// [`ParseError`] next to a `ParseError`, any [`Error`] next to `Infallible`. Every
+/// [`Parse::Error`](crate::parse::Parse::Error) qualifies, which is what lets a `Punctuated` take a
+/// separator whose error type is only known through a where-clause — the separator of a
+/// `#[propagate]` field inside `#[recurse]`, say. An unknown left-hand side matches no impl; inside
+/// a `#[recurse]` cycle the members' where-clauses state the unions their wrappers need instead,
+/// which is how a `Punctuated` whose item is the non-cycle part resolves there.
+///
+/// A `#[recurse]` cycle's own `Parse::Error` is the fold of these unions over the errors of the types
+/// it parses from outside the cycle. So an error type of your own that comes first in that fold, or
+/// that a `#[propagate]` places next to a cycle member, needs `UnionWith` impls of its own: with
+/// `ParseError` (`UnionWith<ParseError<S>>`), and with itself when every leaf fails with it.
 pub trait UnionWith<Rhs>: Sized {
     /// The error type both sides are lifted into.
     type Output: Error;
@@ -214,42 +228,24 @@ pub trait UnionWith<Rhs>: Sized {
     fn use_right(rhs: Rhs) -> Self::Output;
 }
 
-impl UnionWith<Infallible> for Infallible {
-    type Output = Infallible;
+/// A side that cannot fail adds nothing: the union is the other side.
+impl<R: Error> UnionWith<R> for Infallible {
+    type Output = R;
     fn use_left(self) -> Self::Output {
         match self {}
     }
-    fn use_right(rhs: Infallible) -> Self::Output {
-        match rhs {}
-    }
-}
-
-impl<S: Span> UnionWith<ParseError<S>> for Infallible {
-    type Output = ParseError<S>;
-    fn use_left(self) -> Self::Output {
-        match self {}
-    }
-    fn use_right(rhs: ParseError<S>) -> Self::Output {
+    fn use_right(rhs: R) -> Self::Output {
         rhs
     }
 }
 
-impl<S: Span> UnionWith<Infallible> for ParseError<S> {
+/// Next to a [`ParseError`], the other side is lifted into it.
+impl<S: Span, R: Into<ParseError<S>>> UnionWith<R> for ParseError<S> {
     type Output = ParseError<S>;
     fn use_left(self) -> Self::Output {
         self
     }
-    fn use_right(rhs: Infallible) -> Self::Output {
-        match rhs {}
-    }
-}
-
-impl<S: Span> UnionWith<ParseError<S>> for ParseError<S> {
-    type Output = ParseError<S>;
-    fn use_left(self) -> Self::Output {
-        self
-    }
-    fn use_right(rhs: ParseError<S>) -> Self::Output {
-        rhs
+    fn use_right(rhs: R) -> Self::Output {
+        rhs.into()
     }
 }

@@ -138,6 +138,49 @@ Alternatives are tried in order, and `Neg` recurses through the `Box`. Depth is 
 call stack. `#[recurse]` routes the cyclic obligations through the
 [`decycle`](https://docs.rs/decycle) crate.
 
+`#[recurse]` reduces each field's bound to the recursive type inside it. That is all `Box<Expr<S>>` or
+`Vec<Expr<S>>` needs, but a wrapper with a second, non-recursive parameter loses that parameter's
+bound — the delimiters of a group, the separator of a `Punctuated`. `#[propagate(..)]` says what the
+bound should cover instead. For a group, that is `group`:
+
+```rust
+# use syan::parse::{recurse, Parse};
+#[recurse]
+mod list {
+    use syan::literal::Integer;
+    use syan::nested::group::GroupBracket;
+    use syan::parse::Parse;
+
+    #[derive(Parse)]
+    pub struct List<S> {
+        // The empty group `GroupBracket<(), S>`, and the content `Vec<Item<S>>`.
+        #[propagate(group)]
+        pub items: GroupBracket<Vec<Item<S>>, S>,
+    }
+
+    #[derive(Parse)]
+    pub enum Item<S> {
+        Num(Integer),
+        List(List<S>),
+    }
+}
+
+let l: list::List<_> = Parse::parse("[1 [2 3] 4]").unwrap();
+assert_eq!(l.items.slot.len(), 3);
+```
+
+`group` bounds the group with its content taken out, the way a `#[group]` field's holder is bounded,
+so it works written out as `Group<T, O, C>`, through an alias, and on a token source, where a whole
+group is one token. Other wrappers take positions in the field type, or types written out:
+`#[propagate(0, 1)]` on `Punctuated<Item<S>, WithSpan<chars::Comma, S>>` bounds the item and the
+comma, and `#[propagate(group, 0.0, 0.1)]` does the same for a `Punctuated` inside a group. Groups,
+`Punctuated` and tuples work for `Parse`, `Unparse` and `Spanned` alike, with the recursive type on
+either side: a `Punctuated` whose separators are the cycle works too. A cycle's `Parse::Error` is the
+union of the errors of every type it parses from outside the cycle, led by `ParseError` when the
+cycle can raise one of its own (a `#[joint]` field, a group, a tuple). It is `ParseError` as long as
+the first of them fails with `ParseError`, and `Infallible` for a cycle that cannot fail. The
+`#[recurse]` docs have the details.
+
 ## Visitors
 
 Walking a tree is a separate derive. `#[derive(Visiting)]` marks a node, `#[visiting(..)]` names the other

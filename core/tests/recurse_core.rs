@@ -423,6 +423,15 @@ mod problems {
         // supported (see `no_root::rootless_subcycle_is_supported` below); a non-identity back-edge
         // (`Box<Expr<Vec<S>>>`) is no longer a macro-time error and instead fails, if it is ever
         // instantiated, as an ordinary rustc recursion-limit error.
+
+        // `#[propagate]`: only inside `#[recurse]`, and each malformed position is a clean error at
+        // the attribute rather than a bound rustc reports somewhere inside the generated impl.
+        t.compile_fail("tests/ui/recurse_propagate_outside.rs");
+        t.compile_fail("tests/ui/recurse_propagate_out_of_range.rs");
+        t.compile_fail("tests/ui/recurse_propagate_no_type_args.rs");
+        t.compile_fail("tests/ui/recurse_propagate_non_path.rs");
+        t.compile_fail("tests/ui/recurse_propagate_group_twice.rs");
+        t.compile_fail("tests/ui/recurse_propagate_group_no_content.rs");
     }
 
     // When the first type parameter is not named `S`/`Span`, #[recurse] warns at that param's

@@ -30,7 +30,7 @@ use decycle::safegraph::VecGraph;
 use proc_macro::TokenStream as TokenStream1;
 use proc_macro2::{Ident, Span, TokenStream};
 use proc_macro_error::{abort, set_dummy};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use syn::punctuated::Punctuated;
 use syn::{DeriveInput, Field, Fields, Item, ItemMod, Path, Token};
 use template_quote::quote;
@@ -78,6 +78,7 @@ pub fn recurse(attr: TokenStream1, input: TokenStream1, nonce: u64) -> TokenStre
     // machinery, which is what happens for every non-cycle type in a cycle-bearing module anyway.
     let syan = crate::attribute::FindAttribute::get_syan(&module.attrs[..]);
     let routed = routed_traits(&syan);
+    check_propagate(&items);
     // Expand every structural derive first — the pass is cycle-independent by construction — and read
     // the cycles out of the RESULT. The derive emits one where-bound per field, so its own bounds are
     // the obligation graph, which is the thing decycle actually breaks; syan does not need (and used
@@ -89,9 +90,39 @@ pub fn recurse(attr: TokenStream1, input: TokenStream1, nonce: u64) -> TokenStre
         &trait_idents,
     ));
     expansion.select_cycle_members(&cycles);
+    expansion.fold_cycle_errors(
+        &items,
+        &cycles,
+        &routed,
+        &syan,
+        nonce,
+        engine == Engine::Structural,
+    );
 
     let prelude = build_prelude(&expansion, &routed, &syan);
     emit(module, prelude, expansion, engine, &syan)
+}
+
+/// Resolve every `#[propagate]` in the module before any derive runs, so a malformed one aborts here.
+///
+/// The derives resolve them again as they build each bound; this pass only moves the *error* earlier.
+/// A derive that aborts has already appended its own placeholder impl, which names the type from
+/// outside this module and adds a spurious "cannot find type" to the one error that matters.
+fn check_propagate(items: &[Item]) {
+    for item in items {
+        let fields: Vec<&Field> = match item {
+            Item::Struct(s) if derives_any(&s.attrs, STRUCTURAL_DERIVES) => {
+                s.fields.iter().collect()
+            }
+            Item::Enum(e) if derives_any(&e.attrs, STRUCTURAL_DERIVES) => {
+                e.variants.iter().flat_map(|v| &v.fields).collect()
+            }
+            _ => continue,
+        };
+        for field in fields {
+            let _ = crate::attribute::propagated(field, &field.ty);
+        }
+    }
 }
 
 /// Which decycle engine to route through.
@@ -132,6 +163,10 @@ fn parse_engine(attr: TokenStream1) -> syn::Result<Engine> {
 struct Derived {
     /// The type the derive was written on.
     owner: String,
+    /// Index of that type's item in the module's own items.
+    source: usize,
+    /// Indices into [`Expansion::items`] of everything this derive produced.
+    range: std::ops::Range<usize>,
     trait_name: &'static str,
     /// Indices into [`Expansion::items`] of the trait impls this derive produced.
     impls: Vec<usize>,
@@ -178,7 +213,7 @@ fn expand_items(
         contracted: Vec::new(),
         cycle_graph: VecGraph::default(),
     };
-    for item in items {
+    for (source, item) in items.iter().enumerate() {
         let Some((ident, attrs)) =
             adt_parts(item).filter(|(_, a)| derives_any(a, STRUCTURAL_DERIVES))
         else {
@@ -192,10 +227,12 @@ fn expand_items(
             if !derives_any(attrs, &[*name]) {
                 continue;
             }
-            let generated = expand_routed(item, tr, syan, nonce);
+            let generated = expand_routed(item, tr, syan, nonce, None);
             let base = ex.items.len();
             ex.derived.push(Derived {
                 owner: owner.clone(),
+                source,
+                range: base..base + generated.len(),
                 trait_name: name,
                 impls: generated
                     .iter()
@@ -242,6 +279,244 @@ impl Expansion {
         // The substructs exist only in the derive's output, so they can only join the graph now.
         self.cycle_graph = decycle::analysis::with_nodes(cycles, substructs);
     }
+
+    /// Give every `Parse` impl of a cycle the cycle's own error type, the `UnionWith` fold of its
+    /// **leaves** (see `attribute::LeafErrorFold`), by expanding those derives again with the leaves
+    /// in hand. A cycle with no leaves keeps the universal `ParseError`, and is left as expanded.
+    ///
+    /// The leaves of a cycle are the types its members' `Parse` impls bound on `Parse` that are not,
+    /// and do not mention, a cycle member: plain field types and the parts a `#[propagate(..)]`
+    /// lists alike, read off the impls as first expanded, plus the type of a `#[propagate]`d field
+    /// that names no member (it is parsed, but its bound went to its parts). A `#[group]` holder is
+    /// bounded on `GroupShape`, not `Parse`, so it is none. They are deduplicated by spelling and
+    /// pooled over the whole strongly connected component, so that every member shares one error
+    /// type: a member's body sees the other members' errors, inside wrappers like
+    /// `Punctuated<Leaf, Other>`, and a premise naming another member's error would be a cycle.
+    /// Order: members as declared, each member's own fields in order, then its `#[group]` contents.
+    ///
+    /// The `#[propagate]` parts are marked: only they can sit in a wrapper next to a cycle member,
+    /// so only they get the premises a wrapper's `UnionWith` needs. Besides the leaves, the cycle
+    /// records whether it can fail with a `ParseError` no leaf accounts for, and whether it holds a
+    /// member in a wrapper that cannot fail (see [`field_error`]).
+    fn fold_cycle_errors(
+        &mut self,
+        items: &[Item],
+        cycles: &VecGraph<Ident, EdgeKind>,
+        routed: &[(&'static str, Path)],
+        syan: &Path,
+        nonce: u64,
+        structural: bool,
+    ) {
+        use decycle::safegraph::graph::Graph;
+
+        let Some(parse) = routed.iter().find(|(name, _)| *name == "Parse") else {
+            return;
+        };
+        let (_, parse_path) = parse;
+        let parse_bound = quote!(#parse_path<__SyanMacro_Atom>).to_string();
+        let members: HashSet<String> = self.cycle_graph.nodes().map(|n| n.to_string()).collect();
+        let component = strongly_connected_components(cycles);
+        let parse_derives = || {
+            self.derived.iter().filter_map(|d| {
+                let c = *component.get(&d.owner)?;
+                (d.trait_name == "Parse").then_some((c, d))
+            })
+        };
+
+        let mut cycle_errors: HashMap<usize, attribute::CycleErrors> = HashMap::new();
+        let mut seen: HashSet<(usize, String)> = HashSet::new();
+        for (c, d) in parse_derives() {
+            let errors = cycle_errors
+                .entry(c)
+                .or_insert_with(|| attribute::CycleErrors {
+                    leaves: Vec::new(),
+                    parse_error: false,
+                    infallible: false,
+                    // The structural engine keeps a bare member bound in the where-clause the
+                    // body is checked under; stating the error type there keeps the members'
+                    // errors equal to `U` (the ranked engine needs no help).
+                    bind_members: structural.then(|| members.clone()),
+                });
+            let fields = item_fields(&items[d.source]);
+
+            // The `#[propagate]` parts, which a wrapper may hold next to a member.
+            let mut propagated: HashSet<String> = HashSet::new();
+            let mut propagated_fields: Vec<&syn::Type> = Vec::new();
+            for field in &fields {
+                if let Some(propagation) = crate::attribute::propagated(field, &field.ty) {
+                    for ty in propagation.tys {
+                        propagated.insert(quote!(#ty).to_string());
+                    }
+                    let ty = &field.ty;
+                    if !mentions_any(&quote!(#ty), &members) {
+                        propagated_fields.push(ty);
+                    }
+                }
+            }
+
+            // Every non-member `Parse` bound of the member's impls: the type's own impl (last in
+            // what its derive produced) first, then its `#[group]` substructs'.
+            let mut impls: Vec<&syn::ItemImpl> = d
+                .impls
+                .iter()
+                .filter_map(|&i| match &self.items[i] {
+                    Item::Impl(im) => Some(im),
+                    _ => None,
+                })
+                .collect();
+            impls.rotate_right(1);
+            let bounded = impls
+                .into_iter()
+                .filter_map(|im| im.generics.where_clause.as_ref())
+                .flat_map(|w| &w.predicates)
+                .filter_map(|predicate| match predicate {
+                    syn::WherePredicate::Type(pt)
+                        if pt.bounds.iter().any(|b| {
+                            matches!(b, syn::TypeParamBound::Trait(t)
+                                if quote!(#{&t.path}).to_string() == parse_bound)
+                        }) =>
+                    {
+                        Some(&pt.bounded_ty)
+                    }
+                    _ => None,
+                });
+            for ty in bounded.chain(propagated_fields) {
+                let spelling = quote!(#ty).to_string();
+                if mentions_any(&quote!(#ty), &members) || !seen.insert((c, spelling.clone())) {
+                    continue;
+                }
+                errors.leaves.push(attribute::ErrorLeaf {
+                    ty: ty.clone(),
+                    in_wrapper: propagated.contains(&spelling),
+                });
+            }
+
+            // What the members' fields can fail with besides their leaves.
+            for field in &fields {
+                let has = |name: &str| field.attrs.iter().any(|a| a.path().is_ident(name));
+                if has("default") {
+                    continue;
+                }
+                // `validate_spacing`, and the `GroupShape` holder a `#[group]` field is parsed in.
+                if has("joint") || has("alone") || has("group") {
+                    errors.parse_error = true;
+                }
+                match field_error(&field.ty, &members) {
+                    FieldError::ParseError => errors.parse_error = true,
+                    FieldError::Infallible => errors.infallible = true,
+                    FieldError::Leaf | FieldError::Member => {}
+                }
+            }
+        }
+
+        let regenerate: Vec<(usize, std::ops::Range<usize>, &attribute::CycleErrors)> =
+            parse_derives()
+                .filter_map(|(c, d)| Some((d.source, d.range.clone(), cycle_errors.get(&c)?)))
+                .filter(|(_, _, errors)| !errors.leaves.is_empty())
+                .collect();
+        let mut replaced = Vec::new();
+        for (source, range, errors) in regenerate {
+            let generated = expand_routed(&items[source], parse, syan, nonce, Some(errors));
+            // Same derive, same nonce: the same items in the same places, only the impls differ.
+            assert_eq!(generated.len(), range.len());
+            replaced.push((range, generated));
+        }
+        for (range, generated) in replaced {
+            self.items.splice(range, generated);
+        }
+    }
+}
+
+/// What a cycle member's field can fail with, as far as the cycle's error type `U` is concerned.
+enum FieldError {
+    /// Names no member: a leaf, lifted into `U` along the fold.
+    Leaf,
+    /// A member, or a wrapper whose error is its content's (`Box`, `Vec`, ...) or a union the
+    /// cycle's premises cover (`Punctuated`): `U` itself.
+    Member,
+    /// A wrapper around a member whose error is fixed to `ParseError`: a tuple of two or more, a
+    /// group, `Joint`, `Unordered`, or a wrapper syan does not know.
+    ParseError,
+    /// A wrapper around a member that cannot fail: `Option`, `Result`, `PhantomData`.
+    Infallible,
+}
+
+/// Classify a field type by the error its parse fails with (see [`FieldError`]), by the last
+/// segment of each wrapper's path, outside in. An unknown wrapper counts as `ParseError`, the error
+/// every `Parse::Error` converts into.
+fn field_error(ty: &syn::Type, members: &HashSet<String>) -> FieldError {
+    if !mentions_any(&quote!(#ty), members) {
+        return FieldError::Leaf;
+    }
+    match ty {
+        syn::Type::Paren(p) => field_error(&p.elem, members),
+        syn::Type::Group(g) => field_error(&g.elem, members),
+        syn::Type::Array(a) => field_error(&a.elem, members),
+        syn::Type::Tuple(t) if t.elems.len() == 1 => field_error(&t.elems[0], members),
+        syn::Type::Path(p) if p.qself.is_none() => {
+            let Some(last) = p.path.segments.last() else {
+                return FieldError::ParseError;
+            };
+            let name = last.ident.to_string();
+            if members.contains(&name) {
+                return FieldError::Member;
+            }
+            let content = match &last.arguments {
+                syn::PathArguments::AngleBracketed(args) => {
+                    args.args.iter().find_map(|arg| match arg {
+                        syn::GenericArgument::Type(ty) => Some(ty),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            };
+            match name.as_str() {
+                // `Error = Content::Error`.
+                "Box" | "Vec" | "VecDeque" | "HashSet" | "BTreeSet" | "Attempt" | "WithSpan" => {
+                    match content {
+                        Some(content) => field_error(content, members),
+                        None => FieldError::ParseError,
+                    }
+                }
+                "Option" | "Result" | "PhantomData" => FieldError::Infallible,
+                "Punctuated" => FieldError::Member,
+                _ => FieldError::ParseError,
+            }
+        }
+        _ => FieldError::ParseError,
+    }
+}
+
+/// Which strongly connected component of `cycles` each type is in, by name.
+fn strongly_connected_components(cycles: &VecGraph<Ident, EdgeKind>) -> HashMap<String, usize> {
+    use decycle::safegraph::graph::Graph;
+    cycles.scope(|ctx| {
+        let mut out = HashMap::new();
+        for (i, component) in decycle::safegraph::algo::connectivity::tarjan_scc(ctx).enumerate() {
+            for ix in component {
+                out.insert(ctx.node(ix).to_string(), i);
+            }
+        }
+        out
+    })
+}
+
+/// Every field of an enum or struct item, in declaration order.
+fn item_fields(item: &Item) -> Vec<&Field> {
+    match item {
+        Item::Struct(s) => s.fields.iter().collect(),
+        Item::Enum(e) => e.variants.iter().flat_map(|v| &v.fields).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Does `tokens` name any of `names`, at any depth?
+fn mentions_any(tokens: &TokenStream, names: &HashSet<String>) -> bool {
+    tokens.clone().into_iter().any(|tt| match tt {
+        proc_macro2::TokenTree::Ident(ident) => names.contains(&ident.to_string()),
+        proc_macro2::TokenTree::Group(group) => mentions_any(&group.stream(), names),
+        _ => false,
+    })
 }
 
 /// The items that must precede the module's own: when decycle will run, the namespace-split trait
@@ -447,7 +722,7 @@ fn strip_structural_derives(attrs: &[syn::Attribute]) -> Vec<syn::Attribute> {
 /// visitor markers `#[visiting]`/`#[seq]`/`#[opt]` are NOT in this list: `#[derive(Visiting)]` stays on the
 /// natural type and consumes them.
 fn is_structural_helper(attr: &syn::Attribute) -> bool {
-    ["group", "joint", "alone", "default"]
+    ["group", "joint", "alone", "default", "propagate"]
         .iter()
         .any(|n| attr.path().is_ident(n))
 }
@@ -571,7 +846,13 @@ fn bare_ident(name: &str) -> Ident {
 /// type's impl. Reshaping is a separate pass ([`contract_generated`]) because a substruct is itself a
 /// cycle participant — `Expr` reaches its recursive children *through* `Group<Substruct>` — so the set
 /// of types a bound has to be peeled to is only known once every member has been expanded.
-fn expand_routed(item: &Item, tr: &(&'static str, Path), syan: &Path, nonce: u64) -> Vec<Item> {
+fn expand_routed(
+    item: &Item,
+    tr: &(&'static str, Path),
+    syan: &Path,
+    nonce: u64,
+    cycle: Option<&attribute::CycleErrors>,
+) -> Vec<Item> {
     let Some(input) = item_to_derive_input(item) else {
         return Vec::new();
     };
@@ -584,6 +865,7 @@ fn expand_routed(item: &Item, tr: &(&'static str, Path), syan: &Path, nonce: u64
             nonce,
             syan,
             qualified,
+            cycle,
         ),
         "Unparse" => attribute::unparse(
             &input.ident,

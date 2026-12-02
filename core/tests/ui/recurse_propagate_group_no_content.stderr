@@ -1,0 +1,5 @@
+error: `#[propagate(group)]` needs a field type whose first type argument is the group's content, like `Group<T, O, C>` or `GroupParen<T, S>`; `Integer` has none
+  --> tests/ui/recurse_propagate_group_no_content.rs:11:21
+   |
+11 |         #[propagate(group)]
+   |                     ^^^^^

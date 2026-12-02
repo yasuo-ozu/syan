@@ -1,0 +1,5 @@
+error: `#[propagate]` only applies inside a `#[recurse]` module: it splits the bound `#[recurse]` hands to decycle, and an ordinary derive has none to split. Move this type into the `#[recurse]` module, or remove the attribute
+  --> tests/ui/recurse_propagate_outside.rs:10:5
+   |
+10 |     #[propagate]
+   |     ^^^^^^^^^^^^
