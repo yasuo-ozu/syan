@@ -25,12 +25,15 @@ pub fn parse(
     nonce: u64,
     syan: &Path,
     trait_path: &Path,
+    cycle: Option<&CycleErrors>,
 ) -> TokenStream {
     match input {
         Data::Struct(data_struct) => {
-            data_struct.extract_parse(syan, generics, ident, nonce, trait_path)
+            data_struct.extract_parse(syan, generics, ident, nonce, trait_path, cycle)
         }
-        Data::Enum(data_enum) => data_enum.extract_parse(syan, generics, ident, nonce, trait_path),
+        Data::Enum(data_enum) => {
+            data_enum.extract_parse(syan, generics, ident, nonce, trait_path, cycle)
+        }
         _ => abort!(ident, "Bad data"),
     }
 }

@@ -180,7 +180,11 @@ assert_eq!(l.items.slot.len(), 3);
 
 Positions count the arguments as written, so an alias like `GroupParen<T, S>` hides its delimiters
 from them; list those types by name. `Punctuated` and tuples are split the same way, for `Parse`,
-`Unparse` and `Spanned` alike. The `#[recurse]` docs have the details.
+`Unparse` and `Spanned` alike, with the recursive type on either side: a `Punctuated` whose
+separators are the cycle works too. A cycle's `Parse::Error` is the union of the errors of every type
+it parses from outside the cycle, led by `ParseError` when the cycle can raise one of its own (a
+`#[joint]` field, a group, a tuple). It is `ParseError` as long as the first of them fails with
+`ParseError`, and `Infallible` for a cycle that cannot fail. The `#[recurse]` docs have the details.
 
 ## Visitors
 

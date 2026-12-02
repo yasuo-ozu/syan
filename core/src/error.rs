@@ -211,7 +211,14 @@ impl<S: Span> From<Infallible> for ParseError<S> {
 /// [`ParseError`] next to a `ParseError`, any [`Error`] next to `Infallible`. Every
 /// [`Parse::Error`](crate::parse::Parse::Error) qualifies, which is what lets a `Punctuated` take a
 /// separator whose error type is only known through a where-clause — the separator of a
-/// `#[propagate]` field inside `#[recurse]`, say.
+/// `#[propagate]` field inside `#[recurse]`, say. An unknown left-hand side matches no impl; inside
+/// a `#[recurse]` cycle the members' where-clauses state the unions their wrappers need instead,
+/// which is how a `Punctuated` whose item is the non-cycle part resolves there.
+///
+/// A `#[recurse]` cycle's own `Parse::Error` is the fold of these unions over the errors of the types
+/// it parses from outside the cycle. So an error type of your own that comes first in that fold, or
+/// that a `#[propagate]` places next to a cycle member, needs `UnionWith` impls of its own: with
+/// `ParseError` (`UnionWith<ParseError<S>>`), and with itself when every leaf fails with it.
 pub trait UnionWith<Rhs>: Sized {
     /// The error type both sides are lifted into.
     type Output: Error;
