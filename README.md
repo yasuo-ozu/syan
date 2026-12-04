@@ -66,6 +66,28 @@ node serves both text and a `TokenStream`.
 Separators between fields are skipped, so `"x=1"` and `"x  =  1"` both parse. When spacing matters,
 `#[joint]` demands none and `#[alone]` demands one.
 
+`Token!` is a type macro, and rustc refuses the built-in derives (`Debug`, `Clone`, `PartialEq`, …)
+on an item that names one. `Parse`, `Unparse` and other proc-macro derives are unaffected. To have
+both, list them all in the `#[macro_derive(..)]` of
+[`type-macro-derive-tricks`](https://docs.rs/type-macro-derive-tricks), which expands the type macro
+first. It is a separate crate, so add it to your own dependencies:
+
+```rust
+# use syan::parse::Parse;
+# use syan::literal::Integer;
+# use syan::symbol::Token;
+# use type_macro_derive_tricks::macro_derive;
+#[macro_derive(Parse, Debug, Clone, PartialEq)]
+struct Assign<S> {
+    name: Token![S => x],
+    eq: Token![S => =],
+    value: Integer,
+}
+
+let a: Assign<_> = Parse::parse("x = 1").unwrap();
+assert_eq!(a, a.clone());
+```
+
 ## Combinators
 
 Sequencing is the field order. Everything else is a type you put in a field.
@@ -107,6 +129,39 @@ assert_eq!(call.args.len(), 3);
 
 The `()` is the holder's own content type. It is empty because the content lives in `args` instead.
 Keeping the two apart leaves the content type free.
+
+## Printing
+
+`#[derive(Unparse)]` goes the other way. A tree over text prints through a `TextSink`, and wrapping a
+node in `Text` gives it `Display`:
+
+```rust
+# use syan::parse::{Parse, Unparse};
+# use syan::literal::Integer;
+# use syan::source::string::Text;
+# use syan::symbol::Token;
+#[derive(Parse, Unparse)]
+struct Reg<S> {
+    r: Token![S => r],
+    #[joint]
+    index: Integer,
+}
+
+#[derive(Parse, Unparse)]
+struct Add<S> {
+    op: Token![S => ADD],
+    dst: Reg<S>,
+    src: Reg<S>,
+}
+
+let add: Add<_> = Parse::parse("ADD  r0\tr1").unwrap();
+assert_eq!(Text(&add).to_string(), "ADD r0 r1");
+```
+
+The spacing is canonical, not the original. There is one space wherever the parser would skip a
+separator, none before a `#[joint]` field, and none just inside a group's delimiters. So a comma
+that is not `#[joint]` gets a space on both sides: `Call` from [Groups](#groups), given `Unparse` as
+well, prints `f( 1, 2, 3 )` as `f(1 , 2 , 3)`. The parser accepts what is printed.
 
 ## Recursive grammars
 
