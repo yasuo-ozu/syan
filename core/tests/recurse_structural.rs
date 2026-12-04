@@ -59,7 +59,7 @@ mod parse_and_unparse {
     #[test]
     fn round_trips() {
         let e: ast::Expr<_> = Parse::parse(quote! { { 1 } }).unwrap();
-        let mut out = Vec::new();
+        let mut out = Vec::<proc_macro2::TokenTree>::new();
         Unparse::unparse(&e, &mut (&mut out)).unwrap();
         let text: proc_macro2::TokenStream = out.into_iter().collect();
         assert_eq!(text.to_string().replace(' ', ""), "{1}");

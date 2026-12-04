@@ -107,11 +107,16 @@ fn a_symbol_encodes_as_unit() {
 }
 
 /// `ParseError` is `Serialize` only — its `what` is a `&'static str`, which cannot be deserialized.
+/// A failed `Token!` is a `Symbol` error (it used to be the `Expected` of its first character), and
+/// its name is written as text.
 #[test]
 fn a_parse_error_serializes_for_reporting() {
     let e = Parse::parse("y = 1").map(|_: Assign<Text>| ()).unwrap_err();
     let json = serde_json::to_string(&e).expect("errors serialize");
-    assert!(json.contains("Expected"), "{json}");
+    assert_eq!(
+        json,
+        r#"{"Symbol":{"span":{"line":1,"col":1,"loc":0},"name":"x"}}"#
+    );
 }
 
 /// The encoding is `{items, puncts}`, not the private inner layout, and the invariant is enforced.

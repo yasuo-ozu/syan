@@ -4,7 +4,7 @@ use crate::span::Spanned;
 use parametrized::{Parametrized, ParametrizedIntoIter, ParametrizedIterMut};
 
 #[parametrized::parametrized(default = 0, iter_mut = 0, into_iter = 0)]
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Unparse, Spanned)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Spanned)]
 #[syan(crate)]
 // The derive macros key on the written type, so this shape cannot be factored into a type alias.
 #[allow(clippy::type_complexity)]
@@ -12,7 +12,10 @@ struct PunctuatedInner<Item, Punct>(Option<(Box<Item>, Vec<(Punct, Item)>)>);
 
 /// Parses zero or more `Item`s separated by a `Punct`, as in `a, b, c`. A trailing punctuation is not
 /// consumed. Use it for comma-separated argument lists and the like.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Unparse, Spanned)]
+///
+/// Unparsed with a separator on both sides of each punctuation, where the parser skips one, so a
+/// text sink prints `a , b , c`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Spanned)]
 #[syan(crate)]
 pub struct Punctuated<Item, Punct> {
     inner: PunctuatedInner<Item, Punct>,
@@ -351,6 +354,29 @@ impl<Item, Punct: Default> std::iter::Extend<Item> for Punctuated<Item, Punct> {
         for item in iter {
             self.push(item);
         }
+    }
+}
+
+impl<Atom, Item, Punct> Unparse<Atom> for Punctuated<Item, Punct>
+where
+    Item: Unparse<Atom>,
+    Punct: Unparse<Atom>,
+{
+    fn unparse<E: crate::parse::unparse::Emitter<Atom>>(
+        &self,
+        sink: &mut E,
+    ) -> Result<(), E::Error> {
+        let Some((first, rest)) = &self.inner.0 else {
+            return Ok(());
+        };
+        first.unparse(sink)?;
+        for (punct, item) in rest {
+            sink.write_sep()?;
+            punct.unparse(sink)?;
+            sink.write_sep()?;
+            item.unparse(sink)?;
+        }
+        Ok(())
     }
 }
 

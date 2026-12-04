@@ -49,6 +49,28 @@ pub fn parse_derive(input: TokenStream1) -> TokenStream1 {
 ///
 /// - `#[group(self.field)]`, `#[joint]`, `#[alone]`, `#[default]` — grouping/spacing/skip controls.
 ///
+/// # Spacing
+///
+/// Before each field the derive tells the sink where a separator goes, mirroring what
+/// `#[derive(Parse)]` does at the same place: `Emitter::write_sep` before an ordinary field (the
+/// parser skips a separator there), `write_joint` before a `#[joint]` field and `write_alone`
+/// before an `#[alone]` one. A `#[group]` holder gets no call, since the parser skips nothing before
+/// it either, and a `#[default]` field is not written at all.
+///
+/// What that looks like is up to the sink. A token sink has nothing to write for it.
+/// `syan::source::string::TextSink` prints text with canonical spacing — one space before every
+/// field unless it is `#[joint]`, and none just inside a group's delimiters:
+///
+/// | node | prints |
+/// |---|---|
+/// | `x`, `=`, `1` as three fields, parsed from `x=1` | `x = 1` |
+/// | `r` and a `#[joint]` integer | `r0` |
+/// | `a`, `,`, `b` | `a , b` |
+/// | the same with a `#[joint]` comma | `a, b` |
+/// | a bracket group holding `Vec<Integer>` | `[1 2 3]` |
+///
+/// The original spacing is not kept, but the printed text is what the parser accepts.
+///
 /// As for `Parse`, a **mutually recursive** AST needs `#[recurse]` on the enclosing module — the
 /// per-field bounds synthesized here would otherwise make each impl conditional on its sibling's.
 #[proc_macro_error]

@@ -1,12 +1,16 @@
-//! Parsing straight from a [`String`], one [`char`] per atom.
+//! Parsing straight from a [`String`], one [`char`] per atom, and printing a tree back to text.
 //!
 //! The atom type is [`WithSpan<char, Span>`](WithSpan), so every character carries the line and
 //! column it came from. Reach for this when the input is plain text rather than Rust tokens.
+//! [`TextSink`] and [`Text`] go the other way, writing a tree that derives
+//! [`Unparse`](macro@crate::parse::Unparse) back out as text.
 
 use crate::error::ParseError;
-use crate::parse::{IntoParseStream, Parse, ParseStream, Tape};
+use crate::parse::unparse::Emitter;
+use crate::parse::{IntoParseStream, Parse, ParseStream, Tape, Unparse};
 use crate::span::WithSpan;
 use core::convert::Infallible;
+use core::fmt;
 
 /// Where a `char` sits in the source text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -25,6 +29,15 @@ impl crate::span::Span for Span {
         } else {
             self
         }
+    }
+
+    fn cmp_pos(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.loc.cmp(&other.loc))
+    }
+
+    /// `line:col`, both 1-based.
+    fn fmt_pos(&self, f: &mut dyn fmt::Write) -> fmt::Result {
+        write!(f, "{}:{}", self.line, self.col)
     }
 }
 
@@ -139,6 +152,160 @@ impl IntoParseStream for &str {
     }
 }
 
+/// What the tree has asked for since the last atom was written. The variants are in increasing
+/// strength, and a request only ever raises the gap, so requests can arrive in any order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Gap {
+    /// Nothing asked: the next atom follows the last one directly.
+    None,
+    /// [`Emitter::write_sep`]: one space, unless something stronger is asked.
+    Sep,
+    /// [`Emitter::write_joint`]: no space, even if a separator was asked.
+    Joint,
+    /// [`Emitter::write_alone`]: one space, even if `Joint` was asked.
+    Alone,
+}
+
+/// An [`Emitter`] that prints a tree over the text source back to text: each `char` atom as itself,
+/// and one space where the tree asks for a separator.
+///
+/// The spacing is canonical rather than the original: `#[derive(Unparse)]` asks for a separator
+/// before every field, and the sink writes one space for it unless the field is `#[joint]`. So
+/// `"x=1"` and `"x  =  1"` both print as `x = 1`, and a comma that is not `#[joint]` prints as
+/// `a , b`. The parser accepts what is printed.
+///
+/// Requests are settled when the next atom arrives, which is what keeps the output tidy when
+/// several of them land between the same two atoms:
+///
+/// - no space at the very start, and no doubled space where an enclosing node and its first field
+///   both ask for one;
+/// - `#[joint]` beats an ordinary separator, so a node whose first field is `#[joint]` sticks to
+///   whatever precedes it, and a group prints as `[a b]` rather than `[ a b ]`;
+/// - `#[alone]` beats `#[joint]`, and is honoured even at the start or, through
+///   [`finish`](Self::finish), at the end, since the parser requires that separator.
+///
+/// ```
+/// # use syan::literal::Integer;
+/// # use syan::parse::{Parse, Unparse};
+/// # use syan::source::string::TextSink;
+/// # use syan::symbol::Token;
+/// #[derive(Parse, Unparse)]
+/// struct Assign<S> {
+///     name: Token![S => x],
+///     eq: Token![S => =],
+///     value: Integer,
+/// }
+///
+/// let a: Assign<_> = Parse::parse("x=1").unwrap();
+/// let mut sink = TextSink::new(String::new());
+/// a.unparse(&mut sink).unwrap();
+/// assert_eq!(sink.finish().unwrap(), "x = 1");
+/// ```
+///
+/// [`Text`] wraps this for `Display`.
+pub struct TextSink<W> {
+    out: W,
+    gap: Gap,
+    started: bool,
+}
+
+impl<W: fmt::Write> TextSink<W> {
+    /// A sink that writes into `out`: a `String`, or the `Formatter` of a `Display` impl.
+    pub fn new(out: W) -> Self {
+        Self {
+            out,
+            gap: Gap::None,
+            started: false,
+        }
+    }
+
+    /// Write a separator that is still owed and hand the writer back.
+    ///
+    /// Only `#[alone]` leaves one owing: an `#[alone]` field that printed nothing, last in the tree,
+    /// still needs its separator for the text to parse back. Everything else asked for at the end
+    /// is dropped, so the output has no trailing space.
+    pub fn finish(mut self) -> Result<W, fmt::Error> {
+        if self.gap == Gap::Alone {
+            self.out.write_char(' ')?;
+        }
+        Ok(self.out)
+    }
+}
+
+impl<W: fmt::Write> Emitter<WithSpan<char, Span>> for TextSink<W> {
+    type Error = fmt::Error;
+
+    fn write_one(&mut self, atom: WithSpan<char, Span>) -> Result<(), Self::Error> {
+        let space = match self.gap {
+            Gap::Alone => true,
+            Gap::Sep => self.started,
+            Gap::None | Gap::Joint => false,
+        };
+        self.gap = Gap::None;
+        self.started = true;
+        if space {
+            self.out.write_char(' ')?;
+        }
+        self.out.write_char(atom.slot)
+    }
+
+    fn write_sep(&mut self) -> Result<(), Self::Error> {
+        self.gap = self.gap.max(Gap::Sep);
+        Ok(())
+    }
+
+    fn write_joint(&mut self) -> Result<(), Self::Error> {
+        self.gap = self.gap.max(Gap::Joint);
+        Ok(())
+    }
+
+    fn write_alone(&mut self) -> Result<(), Self::Error> {
+        self.gap = Gap::Alone;
+        Ok(())
+    }
+}
+
+/// Displays a tree over the text source as text, through its [`Unparse`] impl and a [`TextSink`].
+///
+/// This is the short way to give a node `Display` (and so `to_string`) without writing one by hand:
+///
+/// ```
+/// # use core::fmt;
+/// # use syan::literal::Integer;
+/// # use syan::parse::{Parse, Unparse};
+/// # use syan::source::string::{Span, Text};
+/// # use syan::span::WithSpan;
+/// # use syan::symbol::Token;
+/// #[derive(Parse, Unparse)]
+/// struct Reg<S> {
+///     r: Token![S => r],
+///     #[joint]
+///     index: Integer,
+/// }
+///
+/// impl<S> fmt::Display for Reg<S>
+/// where
+///     Self: Unparse<WithSpan<char, Span>>,
+/// {
+///     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+///         Text(self).fmt(f)
+///     }
+/// }
+///
+/// let r: Reg<Span> = Parse::parse("r0").unwrap();
+/// assert_eq!(r.to_string(), "r0");
+/// assert_eq!(format!("[{}]", Text(&r)), "[r0]");
+/// ```
+pub struct Text<'a, T: ?Sized>(pub &'a T);
+
+impl<T: ?Sized + Unparse<WithSpan<char, Span>>> fmt::Display for Text<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut sink = TextSink::new(f);
+        self.0.unparse(&mut sink)?;
+        sink.finish().map(drop)
+    }
+}
+
 macro_rules! impl_parse_for_char {
     ($($name:ident),* $(,)?) => {
         $(
@@ -149,15 +316,13 @@ macro_rules! impl_parse_for_char {
                     stream: &mut __S,
                 ) -> Result<Self, Self::Error> {
                     match stream.next() {
-                        Some(WithSpan { slot: ch, .. })
-                            if ch == crate::symbol::chars::$name.to_string().chars().next().unwrap() =>
-                        {
+                        Some(WithSpan { slot: ch, .. }) if ch == crate::symbol::chars::$name::CHAR => {
                             Ok(Default::default())
                         }
                         Some(atom) => {
                             let span = atom.span.clone();
                             stream.push(atom);
-                            Err(ParseError::expected(span, concat!("the character `", stringify!($name), "`")))
+                            Err(ParseError::expected(span, crate::symbol::chars::$name::QUOTED))
                         }
                         None => Err(ParseError::eof(Span::default())),
                     }

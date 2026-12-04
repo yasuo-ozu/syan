@@ -43,6 +43,16 @@ impl crate::span::Span for Span {
             }
         }
     }
+
+    // `cmp_pos` stays `None`: a `proc_macro2::Span` cannot be ordered, so no alternative is dropped.
+
+    /// The start span's own `Debug` form, or nothing for a default span.
+    fn fmt_pos(&self, f: &mut dyn core::fmt::Write) -> core::fmt::Result {
+        match &self.0 {
+            Some((start, _)) => write!(f, "{start:?}"),
+            None => Ok(()),
+        }
+    }
 }
 
 impl From<proc_macro2::Span> for Span {
@@ -157,8 +167,15 @@ impl crate::parse::unparse::Emitter<proc_macro2::TokenTree> for proc_macro2::Tok
         Ok(())
     }
 
-    // write_sep re-spaces the trailing punct as Alone to signal separation.
+    // Tokens are separate atoms already, so an ordinary separator needs nothing. `#[derive(Unparse)]`
+    // asks for one before every field, and rebuilding the stream here would make printing quadratic.
     fn write_sep(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    // `#[alone]` re-spaces the trailing punct as Alone, which is what the parser checks there. This
+    // rebuilds the stream, so it is kept to the fields that ask for it.
+    fn write_alone(&mut self) -> Result<(), Self::Error> {
         let tokens: Vec<proc_macro2::TokenTree> = std::mem::take(self).into_iter().collect();
 
         if let Some((last_token, rest)) = tokens.split_last() {
@@ -196,10 +213,13 @@ impl<T: Default + core::fmt::Display> Parse<proc_macro2::TokenTree> for Symbol<T
             {
                 Ok(Default::default())
             }
+            // The same error as the text source's: the whole symbol, named, at the token.
             Some(token) => {
                 let __span = crate::span::Spanned::span(&token);
                 stream.push(token);
-                Err(ParseError::expected(__span, "a symbol"))
+                Err(ParseError::symbol(__span, |f| {
+                    core::fmt::Display::fmt(&T::default(), f)
+                }))
             }
             None => Err(ParseError::eof(Span::default())),
         }

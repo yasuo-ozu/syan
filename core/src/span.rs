@@ -16,10 +16,35 @@ pub type SpanOf<Atom> = <Atom as Spanned>::Span;
 pub trait Span: Clone + core::fmt::Debug + Default {
     /// Widens `self` to also cover `other`, called once per atom as a parser consumes input.
     fn migrate(self, other: Self) -> Self;
+
+    /// How far into the input `self` is compared with `other`, or `None` if the source cannot tell.
+    ///
+    /// When every alternative of an enum fails, the error keeps only those that failed furthest in,
+    /// since that is where the input goes wrong. With `None` (the default) nothing is dropped.
+    fn cmp_pos(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        let _ = other;
+        None
+    }
+
+    /// Write the position as an error message shows it, before the message itself.
+    ///
+    /// Defaults to the `Debug` form. The text source writes `line:col`; a span with no position
+    /// writes nothing, and the message then has no prefix.
+    fn fmt_pos(&self, f: &mut dyn core::fmt::Write) -> core::fmt::Result {
+        write!(f, "{self:?}")
+    }
 }
 
 impl Span for () {
     fn migrate(self, _: Self) -> Self {}
+
+    fn cmp_pos(&self, _: &Self) -> Option<core::cmp::Ordering> {
+        Some(core::cmp::Ordering::Equal)
+    }
+
+    fn fmt_pos(&self, _: &mut dyn core::fmt::Write) -> core::fmt::Result {
+        Ok(())
+    }
 }
 
 impl<S> Span for Option<S>
@@ -31,6 +56,21 @@ where
             (None, rhs) => rhs,
             (Some(lhs), None) => Some(lhs),
             (Some(lhs), Some(rhs)) => Some(lhs.migrate(rhs)),
+        }
+    }
+
+    fn cmp_pos(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        match (self, other) {
+            (Some(lhs), Some(rhs)) => lhs.cmp_pos(rhs),
+            (None, None) => Some(core::cmp::Ordering::Equal),
+            _ => None,
+        }
+    }
+
+    fn fmt_pos(&self, f: &mut dyn core::fmt::Write) -> core::fmt::Result {
+        match self {
+            Some(span) => span.fmt_pos(f),
+            None => Ok(()),
         }
     }
 }

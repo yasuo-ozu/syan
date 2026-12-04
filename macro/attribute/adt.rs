@@ -57,6 +57,21 @@ fn peel_refs(ty: &Type) -> &Type {
     ty
 }
 
+/// A field's `#[joint]`/`#[alone]` marker, if any. Used by `Unparse`; `Parse` reads the same two
+/// attributes inline.
+fn field_spacing(field: &Field) -> Option<Spacing> {
+    match (field.find_attribute("joint"), field.find_attribute("alone")) {
+        (None, None) => None,
+        (Some(_), None) => Some(Spacing::Joint),
+        (None, Some(_)) => Some(Spacing::Alone),
+        (Some(o1), Some(o2)) => abort!(
+            quote! {#o1, #o2},
+            "Cannot implement both #[joint] and #[alone] to field `{}`",
+            quote! {#{&field.ident}}
+        ),
+    }
+}
+
 /// Emits a `#[group]` substruct's own item definition (stripped of derive-helper attrs) plus its
 /// derived impl, for every substruct collected while walking a struct/enum's fields.
 fn substruct_items(
@@ -327,7 +342,17 @@ pub(crate) trait Adt {
                     where_predicates.push(parse_quote! {
                         #bound_ty: #trait_fullpath
                     });
+                    // Tell the sink where a separator goes, mirroring what `Parse` does before the
+                    // same field: it skips one before an ordinary field, demands none before
+                    // `#[joint]` and demands one before `#[alone]`. The `#[group]` holder above gets
+                    // no call, because `Parse` skips nothing before it either.
+                    let spacing = match field_spacing(field) {
+                        None => quote!(write_sep),
+                        Some(Spacing::Joint) => quote!(write_joint),
+                        Some(Spacing::Alone) => quote!(write_alone),
+                    };
                     ret.extend(quote!(
+                        #syan::parse::unparse::Emitter::<#tp_atom>::#spacing(#v_sink)?;
                         <_ as #trait_fullpath>::unparse(#field_ident, #v_sink)?;
                     ));
                 }
