@@ -38,8 +38,8 @@ fn a_span_is_kept_by_value() {
             ..
         }
     ));
-    let text = e.to_string();
-    assert!(text.contains("a digit") && text.contains("42"), "{text}");
+    // The position comes first, as the span's `fmt_pos` writes it: `line:col` for text.
+    assert_eq!(e.to_string(), "3:7: expected a digit");
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn a_literal_failure_names_the_literal_kind() {
 
 /// `Error::from_cause` builds an `Alternatives` aggregate. There is no separate expected-set: the
 /// alternatives *are* the set, and `Display` joins them at print time — so nothing is rendered or
-/// allocated for it during the parse.
+/// allocated for it during the parse. It prints one position and one `|`-separated list.
 #[test]
 fn an_aggregate_renders_its_alternatives() {
     use syan::error::Error;
@@ -118,12 +118,9 @@ fn an_aggregate_renders_its_alternatives() {
     );
     let agg = ParseError::from_cause(vec![a, b]);
     assert_eq!(agg.alternatives().len(), 2);
-    let text = agg.to_string();
-    assert!(text.contains("`x`") && text.contains("`y`"), "{text}");
-    assert!(
-        text.contains(", or "),
-        "alternatives should read as a list: {text}"
-    );
+    // Was `expected expected `x` at Span { .. }, or expected `y` at Span { .. }`: one position per
+    // alternative and the word "expected" repeated. Now one position, one list.
+    assert_eq!(agg.to_string(), "1:1: expected `x` | `y`");
     // The aggregate takes the first alternative's span — see the note on `Error::from_cause`.
     assert_eq!(agg.span().loc, 5);
 }
@@ -140,7 +137,7 @@ fn other_carries_an_owned_message() {
         "something bespoke",
     );
     assert!(matches!(e, ParseError::Other(..)));
-    assert!(e.to_string().starts_with("something bespoke"), "{e}");
+    assert_eq!(e.to_string(), "2:2: something bespoke");
     assert_eq!(e.span().loc, 7);
 }
 
@@ -161,24 +158,19 @@ fn the_error_is_small() {
     );
 }
 
-// ── Ordered-choice localisation: the aggregate points at the FIRST alternative, not the FARTHEST ──
+// ── Ordered-choice localisation: only the alternatives that got FURTHEST are kept ──
 //
-// `Error::from_cause` takes `cause.first()`'s span, because a `Vec<Self>` of alternative failures
-// carries no record of how far each alternative got. For a grammar built entirely on ordered choice
-// — which is the model `#[derive(Parse)]` implements, and what a real consumer's whole surface
-// syntax is made of — that means a syntax error is reported at the position of the first variant
-// TRIED rather than the one that actually got closest to matching. In practice the caret lands at
-// the start of a construct instead of on the offending token.
-//
-// The conventional remedy is farthest-failure: keep each alternative's consumed length and report
-// the maximum. That needs the length threaded out of each attempt and into `from_cause` (or the
-// aggregate built where the stream position is still known), which is a real change, not a tweak.
+// The alternatives of a derived `enum` all start at the same position, so their failures can be
+// ranked: the one that got furthest is where the input actually goes wrong. `from_alternatives`
+// keeps the failures at the furthest position (by `Span::cmp_pos`) and drops the rest; a single
+// survivor is returned on its own rather than as a one-element aggregate.
 
-/// **FAILS today: reports 0 where it should report 3.**
+/// `Deep` consumes three atoms before failing and `Shallow` fails on the very first. The error is
+/// `Deep`'s, at the fourth atom.
 ///
-/// The alternative that got FURTHEST is the one a reader wants pointed at. Here `Deep` consumes
-/// three atoms before failing and `Shallow` fails on the very first, yet the aggregate reports the
-/// latter's position — purely because it is listed first.
+/// This used to keep both — the aggregate listed `Shallow`'s failure at 0 and `Deep`'s at 3 and
+/// printed both — so a reader saw the shallow alternative's complaint about the first atom next to
+/// the real one. `Shallow` is now dropped, deliberately.
 #[test]
 fn an_aggregate_reports_the_farthest_alternatives_position() {
     use syan::parse::IntoParseStream;
@@ -198,21 +190,17 @@ fn an_aggregate_reports_the_farthest_alternatives_position() {
     }
 
     let mut stream = IntoParseStream::into_parse_stream("aaab".to_string());
-    let agg = Alt::parse_stream(&mut stream).unwrap_err();
+    let e = Alt::parse_stream(&mut stream).unwrap_err();
 
-    let spans: Vec<usize> = agg.alternatives().iter().map(|a| a.span().loc).collect();
-    assert_eq!(
-        spans,
-        vec![0, 3],
-        "the two alternatives should have failed at 0 (`Shallow`, on the first atom) and 3 \
-         (`Deep`, after matching three), got {spans:?}"
+    assert!(
+        e.alternatives().is_empty(),
+        "only `Deep`'s failure is left, so it is not wrapped in an aggregate: {e:?}"
     );
-
     assert_eq!(
-        agg.span().loc,
+        e.span().loc,
         3,
-        "the aggregate should report the FARTHEST alternative's position: `Deep` matched three \
-         atoms and failed on the fourth, which is where the input actually goes wrong, whereas \
-         `Shallow` failed at 0 and wins only because it is listed first"
+        "the error should be at the FARTHEST alternative's position: `Deep` matched three atoms \
+         and failed on the fourth, which is where the input actually goes wrong"
     );
+    assert_eq!(e.to_string(), "1:4: expected `z`");
 }

@@ -53,6 +53,15 @@ pub mod chars {
                     }
                 }
 
+                impl $name {
+                    /// The character this type stands for.
+                    #[doc(hidden)]
+                    pub const CHAR: char = $char;
+                    /// The character in backticks, as an error message names it.
+                    #[doc(hidden)]
+                    pub const QUOTED: &'static str = concat!("`", $char, "`");
+                }
+
                 impl core::fmt::Display for $name {
                     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                         f.write_str(&format!("{}", $char))
@@ -207,18 +216,35 @@ mod imp {
         }
     }
 
+    /// A symbol matches or fails as a whole. On failure it reports [`ParseError::Symbol`] at the
+    /// position where it would have started, naming the whole symbol, rather than the first of its
+    /// characters that did not match: `LOAD_IMM` against `LOAD_REG` is "expected `LOAD_IMM`" at
+    /// the `L`. At the end of input it reports [`ParseError::Eof`], so that case stays
+    /// recognisable.
+    ///
+    /// [`ParseError::Symbol`]: crate::error::ParseError::Symbol
+    /// [`ParseError::Eof`]: crate::error::ParseError::Eof
     impl<Atom, T> crate::parse::Parse<Atom> for _Symbol<T>
     where
         Atom: crate::span::Spanned + super::chars::AtomParsedToAllChars,
-        T: crate::parse::Parse<Atom>,
+        T: crate::parse::Parse<Atom> + Default + core::fmt::Display,
     {
-        type Error = T::Error;
+        type Error = crate::error::ParseError<crate::span::SpanOf<Atom>>;
 
         fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
             stream: &mut __S,
         ) -> Result<Self, Self::Error> {
-            T::parse_stream(&mut *stream)?;
-            Ok(Self::Symbol)
+            let Some(start) = stream.peek().map(crate::span::Spanned::span) else {
+                return T::parse_stream(&mut *stream)
+                    .map(|_| Self::Symbol)
+                    .map_err(Into::into);
+            };
+            match T::parse_stream(&mut *stream) {
+                Ok(_) => Ok(Self::Symbol),
+                Err(_) => Err(crate::error::ParseError::symbol(start, |f| {
+                    core::fmt::Display::fmt(&T::default(), f)
+                })),
+            }
         }
     }
 

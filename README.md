@@ -293,8 +293,27 @@ contents directly. `Call` from [Groups](#groups) reads `f(1, 2, 3)` unchanged.
 ## Errors
 
 A failed parse returns `ParseError<S>`. It is an enum over the *kind* of failure — `Expected`,
-`Eof`, `Group`, `Literal`, and so on — carrying a span of your source's type. Nothing is formatted
-until you print it.
+`Symbol`, `Eof`, `Group`, `Literal`, and so on — carrying a span of your source's type. Nothing is
+formatted until you print it, and then it reads as one position and what was expected there:
+
+```rust
+# use syan::parse::Parse;
+# use syan::symbol::Token;
+#[derive(Parse)]
+enum Op<S> {
+    Add(Token![S => ADD]),
+    Sub(Token![S => SUB]),
+    Mul(Token![S => MUL]),
+}
+
+let e = Op::<_>::parse("MOV").err().unwrap();
+assert_eq!(e.to_string(), "1:1: expected `ADD` | `SUB` | `MUL`");
+```
+
+A `Token!` fails as a whole, at its start, so `MUL` is reported at the `M` it would have begun with.
+When every alternative of an enum fails, only those that got furthest into the input are kept,
+since that is where the input goes wrong. A span type that cannot order its positions
+(`Span::cmp_pos`) keeps them all.
 
 ## Features
 

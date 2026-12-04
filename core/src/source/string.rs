@@ -30,6 +30,15 @@ impl crate::span::Span for Span {
             self
         }
     }
+
+    fn cmp_pos(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.loc.cmp(&other.loc))
+    }
+
+    /// `line:col`, both 1-based.
+    fn fmt_pos(&self, f: &mut dyn fmt::Write) -> fmt::Result {
+        write!(f, "{}:{}", self.line, self.col)
+    }
 }
 
 /// Walks the source text one `char` at a time, attaching the position it was at. Owns the `String`
@@ -307,15 +316,13 @@ macro_rules! impl_parse_for_char {
                     stream: &mut __S,
                 ) -> Result<Self, Self::Error> {
                     match stream.next() {
-                        Some(WithSpan { slot: ch, .. })
-                            if ch == crate::symbol::chars::$name.to_string().chars().next().unwrap() =>
-                        {
+                        Some(WithSpan { slot: ch, .. }) if ch == crate::symbol::chars::$name::CHAR => {
                             Ok(Default::default())
                         }
                         Some(atom) => {
                             let span = atom.span.clone();
                             stream.push(atom);
-                            Err(ParseError::expected(span, concat!("the character `", stringify!($name), "`")))
+                            Err(ParseError::expected(span, crate::symbol::chars::$name::QUOTED))
                         }
                         None => Err(ParseError::eof(Span::default())),
                     }
