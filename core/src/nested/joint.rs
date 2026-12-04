@@ -1,5 +1,6 @@
 use crate::error::ParseError;
-use crate::parse::Parse;
+use crate::parse::unparse::Emitter;
+use crate::parse::{Parse, Unparse};
 use crate::span::Spanned;
 use crate::tuple::PopHeadRef;
 use newer_type::{implement, traits};
@@ -72,6 +73,31 @@ where
         Ok(Joint((T::parse_stream(&mut *stream).map_err(Into::into)?,)))
     }
 }
+
+// The parts are written with `write_joint` between them, which is what the parser checks there.
+macro_rules! impl_unparse_for_joint {
+    () => {};
+    ($a0:ident $A0:ident $($a:ident $A:ident)*) => {
+        impl<Atom, $A0 $(, $A)*> Unparse<Atom> for Joint<($A0, $($A,)*)>
+        where
+            $A0: Unparse<Atom>,
+            $($A: Unparse<Atom>,)*
+        {
+            fn unparse<E: Emitter<Atom>>(&self, sink: &mut E) -> Result<(), E::Error> {
+                let ($a0, $($a,)*) = &self.0;
+                $a0.unparse(sink)?;
+                $(
+                    sink.write_joint()?;
+                    $a.unparse(sink)?;
+                )*
+                Ok(())
+            }
+        }
+        impl_unparse_for_joint!($($a $A)*);
+    };
+}
+
+impl_unparse_for_joint!(a0 A0 a1 A1 a2 A2 a3 A3 a4 A4 a5 A5 a6 A6 a7 A7 a8 A8 a9 A9 a10 A10 a11 A11 a12 A12 a13 A13);
 
 impl<Tuple> core::fmt::Display for Joint<Tuple>
 where

@@ -47,7 +47,11 @@ macro_rules! impl_for_collection {
             $item: Unparse<Atom>,
         {
             fn unparse<E: unparse::Emitter<Atom>>(&self, emitter: &mut E) -> Result<(), E::Error> {
-                for item in self {
+                // A separator between items, where the parse loop above skips one.
+                for (n, item) in self.into_iter().enumerate() {
+                    if n > 0 {
+                        emitter.write_sep()?;
+                    }
                     item.unparse(emitter)?;
                 }
                 Ok(())

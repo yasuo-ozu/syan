@@ -101,6 +101,7 @@ mod parse_impl;
 mod parse_text_impl;
 #[cfg(feature = "proc_macro2")]
 mod unparse_impl;
+mod unparse_text_impl;
 #[cfg(all(test, feature = "proc_macro2"))]
 mod tests {
     //! Note: some invalid inputs fail at tokenization rather than at parsing, and the raw forms

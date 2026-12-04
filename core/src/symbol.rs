@@ -58,6 +58,18 @@ pub mod chars {
                         f.write_str(&format!("{}", $char))
                     }
                 }
+
+                // Text atoms only. `TokenTree` is not `FromText`, so no `chars` type is
+                // `Unparse<TokenTree>` — which is what keeps `Group`'s per-delimiter token impls
+                // apart from its generic ones.
+                impl<Atom: crate::parse::unparse::FromText> crate::parse::Unparse<Atom> for $name {
+                    fn unparse<S: crate::parse::unparse::Emitter<Atom>>(
+                        &self,
+                        sink: &mut S,
+                    ) -> Result<(), S::Error> {
+                        Atom::write_text($char.encode_utf8(&mut [0; 4]), sink)
+                    }
+                }
             )*
 
             unsafe impl<Atom: crate::span::Spanned> AtomParsedToAllChars for Atom
@@ -210,18 +222,18 @@ mod imp {
         }
     }
 
+    /// Writes the symbol's text: one atom per character over a text source, one atom for the whole
+    /// symbol into a `String` sink. Nothing is parsed, so this asks nothing of the parse side.
     impl<Atom, T> crate::parse::Unparse<Atom> for _Symbol<T>
     where
         T: Default + core::fmt::Display,
-        Atom: From<String> + super::chars::AtomParsedToAllChars,
+        Atom: crate::parse::unparse::FromText,
     {
         fn unparse<S: crate::parse::unparse::Emitter<Atom>>(
             &self,
             sink: &mut S,
         ) -> Result<(), S::Error> {
-            let symbol_str = T::default().to_string();
-            let atom = Atom::from(symbol_str);
-            sink.write_one(atom)
+            Atom::write_text(&T::default().to_string(), sink)
         }
     }
 }

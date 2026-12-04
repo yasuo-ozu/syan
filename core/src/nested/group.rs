@@ -192,8 +192,12 @@ where
         Slot: Unparse<Atom>,
         E: crate::parse::unparse::Emitter<Atom>,
     {
+        // The parser skips a separator inside each delimiter but needs none, so a text sink prints
+        // `[a b]`: `write_joint` outranks the content's own `write_sep` before its first field.
         self.open.unparse(sink)?;
+        sink.write_joint()?;
         slot.unparse(sink)?;
+        sink.write_joint()?;
         self.close.unparse(sink)
     }
 }
