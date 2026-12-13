@@ -1,8 +1,8 @@
 //! Macro audit — *silent-wrong* findings, demonstrated as runtime tests.
 //!
 //! Each test below COMPILES CLEANLY (no error, no warning) yet produces a wrong result — the most
-//! insidious class of macro bug. Compile-error / panic findings live in `macro_audit_test.rs`
-//! (+ `ui/audit_*.rs`).
+//! insidious class of macro bug. Compile-error / panic findings live in `ui.rs` (the `audit_*`
+//! cases).
 //!
 //! Two styles live here, deliberately:
 //!

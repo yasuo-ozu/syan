@@ -34,8 +34,7 @@ jobs:
           rustup default ${{ steps.msrv.outputs.version }}
           rustc --version
 
-      # `check`, never `test`: dev-dependencies carry higher MSRVs, and the
-      # trybuild tests compare rustc diagnostics whose wording drifts by release.
+      # `check`, never `test`: dev-dependencies carry higher MSRVs.
       - name: Check (default features)
         run: cargo check -p syan -p syan-macro -p syan-literal
 

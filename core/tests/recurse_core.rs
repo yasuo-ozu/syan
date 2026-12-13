@@ -7,8 +7,6 @@
 #![allow(dead_code)]
 #![allow(unused_imports)]
 
-mod ui_toolchain;
-
 // Natural recursive types + Parse over mutually-recursive AST cycles.
 mod basic {
     use syan::parse::{recurse, Parse};
@@ -379,51 +377,10 @@ mod where_clause {
     }
 }
 
-// Problem-regression compile-fail suite + non-conventional span-param warning.
+// Non-conventional span-param warning. The compile-fail `problem*`/`recurse_*` cases are in `ui.rs`.
 mod problems {
     use syan::parse::{recurse, Parse};
     use template_quote::quote;
-
-    #[test]
-    fn compile_fail_problems() {
-        if !crate::ui_toolchain::should_run("recurse_core") {
-            return;
-        }
-        let t = trybuild::TestCases::new();
-        // `problem3`/`problem7` pin SCOPING rules of `#[recurse]`'s cycle detection: a `pub(crate)`
-        // type and a multi-segment path are both invisible to it, so the cycle is never detected and
-        // rustc rejects the type itself. (`problem1`/`problem5` were retired with the finite-size
-        // guard — once that abort was gone they asserted nothing but rustc's own output for an
-        // infinite-size type, whose diagnostic ordering is not deterministic; they failed
-        // intermittently on identical runs.)
-        t.compile_fail("tests/ui/problem3_pub_crate.rs");
-        // NOTE: `problem7_multiseg_path.rs` was retired, and the shape it covered is now a KNOWN GAP
-        // rather than a supported rejection. It asserted that a cycle edge written through a re-export
-        // (`inner::Expr`, where `inner` is `pub use super::Expr`) was not seen as a reference to
-        // `Expr`, because syan keyed a reference on a path's FIRST segment — so no cycle was detected
-        // and rustc rejected the by-value type on its own. Reading the cycle from the derive's
-        // where-bounds keys on the head type instead (the LAST segment), so such an edge is now
-        // *detected* — but decycle cannot rank it: a ranked bound needs a bare module-local head, and
-        // `inner::Expr` is not one (`E0107` + an unsatisfied `shadowing_module::…` bound). It cannot be
-        // pinned as a golden either: the resulting error set is order-dependent (measured: two distinct
-        // outputs over three clean runs). Spell a cycle edge with a direct path.
-
-        // `#[recurse]` takes no arguments; passing any argument is a clean compile error.
-        t.compile_fail("tests/ui/recurse_takes_no_args.rs");
-        // Non-regular recursion (a cycle edge wrapping the referring type's own parameter). syan no
-        // longer pre-checks it — the rejection is decycle's `REACHABLE_OBLIGATIONS_CAP` abort, which
-        // is matchable because decycle's nesting alias is deterministic (it was not when syan owned
-        // the aliasing and keyed it on a random nonce).
-        t.compile_fail("tests/ui/recurse_nonregular_arg.rs");
-
-        // NOTE: four `ui/recurse_*` cases were retired when the depth engine was replaced by
-        // `decycle` (see CLAUDE.md). They asserted engine-era diagnostics about the *recursion root*
-        // and the depth parameter `__Rec` — a natural recursive type has neither, so the macro no
-        // longer rejects those shapes. The multi-root / rootless-sub-cycle shapes are now simply
-        // supported (see `no_root::rootless_subcycle_is_supported` below); a non-identity back-edge
-        // (`Box<Expr<Vec<S>>>`) is no longer a macro-time error and instead fails, if it is ever
-        // instantiated, as an ordinary rustc recursion-limit error.
-    }
 
     // When the first type parameter is not named `S`/`Span`, #[recurse] warns at that param's
     // span; the module still compiles.
