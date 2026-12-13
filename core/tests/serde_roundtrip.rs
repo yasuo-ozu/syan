@@ -11,11 +11,11 @@
 #![allow(clippy::type_complexity)]
 
 use serde::{Deserialize, Serialize};
-use syan::literal::Integer;
 use syan::nested::group::GroupParen;
 use syan::nested::Punctuated;
 use syan::parse::Parse;
 use syan::symbol::Token;
+use syan_literal::Integer;
 
 type Text = syan::source::string::Span;
 

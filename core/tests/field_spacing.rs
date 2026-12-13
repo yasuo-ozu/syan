@@ -93,9 +93,9 @@ mod combinator_boundaries {
     #![allow(dead_code, clippy::type_complexity)]
 
     use super::*;
-    use syan::literal::Integer;
     use syan::nested::group::GroupParen;
     use syan::nested::Punctuated;
+    use syan_literal::Integer;
 
     #[derive(Parse)]
     struct Call<S> {

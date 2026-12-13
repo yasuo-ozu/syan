@@ -43,7 +43,7 @@ from the tree instead. **The field order is the grammar:**
 
 ```rust
 # use syan::parse::Parse;
-# use syan::literal::Integer;
+# use syan_literal::Integer;
 # use syan::symbol::Token;
 #[derive(Parse)]
 struct Assign<S, V> {
@@ -62,6 +62,9 @@ assert_eq!((a.eq.span.line, a.eq.span.col, a.eq.span.loc), (1, 3, 2));
 
 You get a named struct, not a tuple, and spans come with it. The span is a type parameter, so one
 node serves both text and a `TokenStream`.
+
+`Integer` and the other literal types (`Float`, `Str`, `Char`, …) live in the companion crate
+[`syan-literal`](https://docs.rs/syan-literal), which you add beside `syan`.
 
 Separators between fields are skipped, so `"x=1"` and `"x  =  1"` both parse. When spacing matters,
 `#[joint]` demands none and `#[alone]` demands one.
@@ -91,7 +94,7 @@ what is *inside* them.
 # use syan::nested::group::GroupParen;
 # use syan::nested::Punctuated;
 # use syan::parse::Parse;
-# use syan::literal::Integer;
+# use syan_literal::Integer;
 # use syan::symbol::Token;
 #[derive(Parse)]
 struct Call<S> {
@@ -118,8 +121,8 @@ bounds are mutually dependent, so none can be proved and nothing compiles.
 #[recurse]
 mod ast {
     use syan::parse::Parse;
-    use syan::literal::Integer;
     use syan::symbol::Token;
+    use syan_literal::Integer;
 
     #[derive(Parse)]
     pub enum Expr<S> {
@@ -183,8 +186,8 @@ implementing the generated `Visit` or `VisitMut` trait gets a method per node ty
 ## Proc macros
 
 A `TokenStream` is just another source, behind the default `proc_macro2` feature. Its atom is a
-`TokenTree` and its span is a `proc_macro2::Span`. The literal types (`Integer`, `Str`, `Float`, …)
-come with it.
+`TokenTree` and its span is a `proc_macro2::Span`. `syan-literal`'s literal types (`Integer`, `Str`,
+`Float`, …) parse from it under that crate's own `proc_macro2` feature, also on by default.
 
 This is `syn`'s niche, and the contrast is the same as with combinators. `syn` has you write the
 tree *and* the code that walks the input, kept in step by hand.
@@ -213,7 +216,7 @@ emits its result: a `TokenStream` is an `Emitter`, so a tree writes straight int
 ```rust
 # #[cfg(feature = "proc_macro2")] {
 # use syan::parse::{Parse, Unparse};
-# use syan::literal::Integer;
+# use syan_literal::Integer;
 # use syan::symbol::Token;
 #[derive(Parse, Unparse)]
 struct Assign<S, V> {
@@ -243,11 +246,12 @@ until you print it.
 
 ## Features
 
-- `proc_macro2` (default) — the `TokenStream` source and its literal types. Turn it off and the
-  dependency goes away, leaving the text (`&str`, `String`) and byte (`&[u8]`) sources.
+- `proc_macro2` (default) — the `TokenStream` source. Turn it off and the dependency goes away,
+  leaving the text (`&str`, `String`) and byte (`&[u8]`) sources.
 - `serde` — `Serialize`/`Deserialize` for the tree types, so a parsed AST can be stored or sent.
   Text and byte spans are real positions and survive; a `proc_macro2::Span` is an opaque compiler
   handle and is written as unit. `ParseError` is `Serialize` only — its detail is a `&'static str`.
+  The literal types take `syan-literal`'s own `serde` feature.
 
   The encoding is a faithful image of the tree: every punctuation ZST becomes `{"slot":null,
   "span":{…}}`, every span `{line,col,loc}`, every enum externally tagged. That round-trips, which is

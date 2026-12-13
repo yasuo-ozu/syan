@@ -1,0 +1,25 @@
+[package]
+name = "syan-literal"
+description = "Rust literal types (integers, floats, strings, characters) for the syan parser"
+version = "0.2.2"
+edition = "2021"
+rust-version = "1.85"
+authors = ["Yasuo Ozu <yasuo@ozu.email>"]
+repository = "https://github.com/yasuo-ozu/syan"
+license = "MIT"
+readme = "README.md"
+
+[dependencies]
+syan = { path = "../core", version = "0.2.2", default-features = false }
+proc-macro2 = { version = "1.0", optional = true }
+serde = { version = "1.0", optional = true, features = ["derive"] }
+
+[features]
+default = ["proc_macro2"]
+proc_macro2 = ["dep:proc-macro2", "syan/proc_macro2"]
+serde = ["dep:serde"]
+
+# Build the published docs with every feature on, so the `TokenTree` impls and the serde derives
+# appear on the page a reader lands on.
+[package.metadata.docs.rs]
+all-features = true

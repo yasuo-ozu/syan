@@ -4,10 +4,10 @@
 //! reports success — a grammar that cannot fail. `Eof` and `parse_all` are the two ways to require
 //! the whole input.
 
-use syan::literal::Integer;
 use syan::nested::Eof;
 use syan::parse::Parse;
 use syan::span::WithSpan;
+use syan_literal::Integer;
 
 type CharAtom = WithSpan<char, syan::source::string::Span>;
 type ByteAtom = WithSpan<u8, syan::source::bytes::Span>;

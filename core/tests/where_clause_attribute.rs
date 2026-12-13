@@ -21,7 +21,7 @@ struct W1<S, T>
 where
     T: Clone,
 {
-    a: syan::literal::Integer,
+    a: syan_literal::Integer,
     _p: core::marker::PhantomData<(S, T)>,
 }
 

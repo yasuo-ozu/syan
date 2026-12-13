@@ -32,11 +32,18 @@ template-quote = "0.4"
 type-macro-derive-tricks = "0.2"
 trybuild = { version = "1.0", features = ["diff"] }
 serde_json = "1.0"
+# The literal types the tests and doc examples parse into. Path only, with no version, so `cargo
+# publish` strips it: `syan-literal` depends on this crate, and a dev-dependency is the only place
+# the cycle is allowed.
+syan-literal = { path = "../literal", default-features = false }
 
 [features]
 default = ["proc_macro2"]
-proc_macro2 = ["dep:proc-macro2"]
-serde = ["dep:serde"]
+# Each feature also turns on `syan-literal`'s, which only reaches the dev-dependency above. Left at
+# its defaults that dev-dependency would turn `proc_macro2` back on here, so a
+# `--no-default-features` test run would not test this crate without it.
+proc_macro2 = ["dep:proc-macro2", "syan-literal/proc_macro2"]
+serde = ["dep:serde", "syan-literal/serde"]
 
 # Build the published docs with every feature on. `serde` is off by default, so without this its
 # impls — the whole point of the feature — would be missing from the page a reader lands on.

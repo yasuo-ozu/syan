@@ -1,17 +1,26 @@
-//! The Rust literal forms, each a type you can `Parse` from a single token and `Unparse` back.
+//! The Rust literal forms for [`syan`], each a type you can `Parse` from a single token and
+//! `Unparse` back.
 //!
 //! Pick the type that matches the literal you expect: [`Integer`], [`Float`], [`Bool`], [`Char`],
 //! [`ByteChar`], [`Str`], [`ByteStr`], [`CStr`], or one of the `Raw` variants. The string forms
 //! store their contents exactly as written, escapes unresolved; the character forms resolve theirs.
+//!
+//! # Features
+//!
+//! - `proc_macro2` (default): `Parse` and `Unparse` over a `proc_macro2::TokenTree` for every type
+//!   here. It turns on `syan`'s feature of the same name.
+//! - `serde`: `Serialize` and `Deserialize` for every type here.
+//!
+//! [`Integer`] also parses from the text (`char`) and byte (`u8`) sources without either feature.
 
 #[cfg(feature = "proc_macro2")]
-use crate::error::ParseError;
+use syan::error::ParseError;
 #[cfg(feature = "proc_macro2")]
-use crate::parse::unparse::Emitter;
+use syan::parse::unparse::Emitter;
 #[cfg(feature = "proc_macro2")]
-use crate::parse::{Parse, Unparse};
+use syan::parse::{Parse, Unparse};
 #[cfg(feature = "proc_macro2")]
-use crate::source::proc_macro2::Span;
+use syan::source::proc_macro2::Span;
 
 /// A boolean literal, `true` or `false`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -107,8 +116,8 @@ mod tests {
     //! have limited support (see `parse_raw` in `parse_impl`).
 
     use super::*;
-    use crate::parse::Parse;
     use proc_macro2::{TokenStream, TokenTree};
+    use syan::parse::Parse;
 
     fn parse_tokens<T: Parse<TokenTree>>(input: &str) -> Result<T, T::Error> {
         let tokens: TokenStream = input.parse().unwrap();

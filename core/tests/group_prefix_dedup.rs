@@ -17,10 +17,10 @@
 //! The fix walks the prefix/suffix split point back out of any group run, so at worst the enum falls
 //! back to the per-variant scheme.
 
-use syan::literal::Integer;
 use syan::nested::group::GroupParen;
 use syan::parse::{Parse, Unparse};
 use syan::symbol::Token;
+use syan_literal::Integer;
 use template_quote::quote;
 
 /// Holder shared (prefix), content per-variant (suffix) — the split that used to abort.

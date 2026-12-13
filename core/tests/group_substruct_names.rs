@@ -20,10 +20,10 @@
 //! the shared prefix loses the suffix fields that name it — `Cannot find member g in struct E`). That
 //! is not what this file is about.
 
-use syan::literal::Integer;
 use syan::nested::group::GroupParen;
 use syan::parse::{Parse, Unparse};
 use syan::symbol::Token;
+use syan_literal::Integer;
 use template_quote::quote;
 
 #[derive(Parse, Unparse)]
