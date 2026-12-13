@@ -1,7 +1,0 @@
-error[E0614]: type `syan_literal::Integer` cannot be dereferenced
-  --> tests/ui/audit_attribute_hygiene_local.rs:10:10
-   |
-10 | #[derive(Parse, Unparse)]
-   |          ^^^^^ can't be dereferenced
-   |
-   = note: this error originates in the derive macro `Parse` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -30,7 +30,7 @@ decycle = "0.8.1"
 visiting = "0.3.0"
 template-quote = "0.4"
 type-macro-derive-tricks = "0.2"
-trybuild = { version = "1.0", features = ["diff"] }
+subcrate = { version = "0.4.1", default-features = false, features = ["build"] }
 serde_json = "1.0"
 # The literal types the tests and doc examples parse into. Path only, with no version, so `cargo
 # publish` strips it: `syan-literal` depends on this crate, and a dev-dependency is the only place
