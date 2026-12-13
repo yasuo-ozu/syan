@@ -27,7 +27,7 @@ jobs:
           --skip compile_fail_problems
           --skip visitor_diagnostics
       - run: >-
-          cargo test -p syan -p syan-macro --no-default-features --
+          cargo test -p syan -p syan-macro -p syan-literal --no-default-features --
           --skip macro_audit_compile_fail
           --skip compile_fail_problems
           --skip visitor_diagnostics
@@ -78,4 +78,4 @@ jobs:
       - run: |
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
-      - run: cargo doc --no-deps -p syan -p syan-macro --all-features
+      - run: cargo doc --no-deps -p syan -p syan-macro -p syan-literal --all-features

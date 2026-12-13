@@ -4,10 +4,10 @@
 
 //! `Unordered<T, U>` parses `T` and `U` in either order, keeps both, and unparses back in the order it
 //! saw them.
-use syan::literal::{Bool, Integer};
 use syan::nested::Unordered;
 use syan::parse::{Parse, Unparse};
 use syan::span::{Spanned, WithSpan};
+use syan_literal::{Bool, Integer};
 use template_quote::quote;
 
 type IntBool = Unordered<Integer, Bool>;

@@ -2,10 +2,10 @@
 // dependency that provides them.
 #![cfg(feature = "proc_macro2")]
 
-use syan::literal::Integer;
 use syan::nested::group::{GroupBrace, GroupParen};
 use syan::parse::{Parse, Unparse};
 use syan::symbol::Token;
+use syan_literal::Integer;
 
 type DefaultExpr<S> = Expr<S, Expr<S, Expr<S, ExpressionTerm>>>;
 

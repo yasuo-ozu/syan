@@ -7,11 +7,11 @@
 //! survive an `Unparse` round-trip. Exercises `#[group]` + `#[seq]`/`#[opt]` together.
 #![allow(dead_code)]
 
-use syan::literal::Integer;
 use syan::nested::group::{GroupBrace, GroupParen};
 use syan::parse::{Parse, Unparse};
 use syan::symbol::Token;
 use syan::visit::{OptEdit, SeqEdit, Visiting};
+use syan_literal::Integer;
 use template_quote::quote;
 use type_macro_derive_tricks::macro_derive;
 
@@ -148,10 +148,10 @@ mod rec {
 
     #[recurse]
     mod ast {
-        use syan::literal::Integer;
         use syan::nested::group::GroupBrace;
         use syan::parse::{Parse, Unparse};
         use syan::visit::Visiting;
+        use syan_literal::Integer;
         use type_macro_derive_tricks::macro_derive;
 
         #[macro_derive(Visiting, Parse, Unparse, Debug)]

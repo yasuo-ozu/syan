@@ -12,7 +12,7 @@ use syan::parse::recurse;
 #[recurse]
 mod m {
     use syan::parse::{Parse, Unparse};
-    use syan::literal::Integer;
+    use syan_literal::Integer;
 
     #[derive(Parse, Unparse)]
     pub(crate) enum Expr<S> {

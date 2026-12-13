@@ -384,7 +384,7 @@ pub use crate::_Symbol as Symbol;
 /// #[macro_derive(Parse, Debug, Clone, PartialEq)]
 /// struct Assign<S> {
 ///     eq: Token![S => =],
-///     n: syan::literal::Integer,
+///     n: syan_literal::Integer,
 /// }
 ///
 /// let a: Assign<Span> = Parse::parse("= 1").unwrap();
@@ -402,7 +402,7 @@ pub use crate::_Symbol as Symbol;
 /// #[derive(Parse, Debug, Clone, PartialEq)]
 /// struct Assign<S> {
 ///     eq: WithSpan<chars::Eq, S>,
-///     n: syan::literal::Integer,
+///     n: syan_literal::Integer,
 /// }
 /// ```
 ///
@@ -415,7 +415,7 @@ pub use crate::_Symbol as Symbol;
 /// ```
 /// # #[cfg(feature = "serde")] {
 /// # use serde::{Deserialize, Serialize};
-/// # use syan::literal::Integer;
+/// # use syan_literal::Integer;
 /// # use syan::parse::Parse;
 /// # use syan::symbol::Token;
 /// #[derive(Parse, Serialize, Deserialize)]

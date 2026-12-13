@@ -3,7 +3,7 @@ use super::*;
 impl Parse<proc_macro2::TokenTree> for Bool {
     type Error = ParseError<Span>;
 
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
+    fn parse_stream<__S: syan::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         match stream.next() {
@@ -13,18 +13,18 @@ impl Parse<proc_macro2::TokenTree> for Bool {
                     "true" => Ok(Bool { value: true }),
                     "false" => Ok(Bool { value: false }),
                     _ => {
-                        let __span = crate::span::Spanned::span(&proc_macro2::TokenTree::Ident(
+                        let __span = syan::span::Spanned::span(&proc_macro2::TokenTree::Ident(
                             ident.clone(),
                         ));
                         stream.push(proc_macro2::TokenTree::Ident(ident));
-                        Err(ParseError::literal(__span, crate::error::LitKind::Bool))
+                        Err(ParseError::literal(__span, syan::error::LitKind::Bool))
                     }
                 }
             }
             Some(token) => {
-                let __span = crate::span::Spanned::span(&token);
+                let __span = syan::span::Spanned::span(&token);
                 stream.push(token);
-                Err(ParseError::literal(__span, crate::error::LitKind::Bool))
+                Err(ParseError::literal(__span, syan::error::LitKind::Bool))
             }
             None => Err(ParseError::eof(Span::default())),
         }
@@ -47,7 +47,7 @@ fn unescape(rest: &str) -> Option<char> {
 impl Parse<proc_macro2::TokenTree> for ByteChar {
     type Error = ParseError<Span>;
 
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
+    fn parse_stream<__S: syan::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         match stream.next() {
@@ -68,15 +68,15 @@ impl Parse<proc_macro2::TokenTree> for ByteChar {
                     }
                 } else {
                     let __span =
-                        crate::span::Spanned::span(&proc_macro2::TokenTree::Literal(lit.clone()));
+                        syan::span::Spanned::span(&proc_macro2::TokenTree::Literal(lit.clone()));
                     stream.push(proc_macro2::TokenTree::Literal(lit));
-                    Err(ParseError::literal(__span, crate::error::LitKind::ByteChar))
+                    Err(ParseError::literal(__span, syan::error::LitKind::ByteChar))
                 }
             }
             Some(token) => {
-                let __span = crate::span::Spanned::span(&token);
+                let __span = syan::span::Spanned::span(&token);
                 stream.push(token);
-                Err(ParseError::literal(__span, crate::error::LitKind::ByteChar))
+                Err(ParseError::literal(__span, syan::error::LitKind::ByteChar))
             }
             None => Err(ParseError::eof(Span::default())),
         }
@@ -86,7 +86,7 @@ impl Parse<proc_macro2::TokenTree> for ByteChar {
 impl Parse<proc_macro2::TokenTree> for Char {
     type Error = ParseError<Span>;
 
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
+    fn parse_stream<__S: syan::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         match stream.next() {
@@ -108,15 +108,15 @@ impl Parse<proc_macro2::TokenTree> for Char {
                     }
                 } else {
                     let __span =
-                        crate::span::Spanned::span(&proc_macro2::TokenTree::Literal(lit.clone()));
+                        syan::span::Spanned::span(&proc_macro2::TokenTree::Literal(lit.clone()));
                     stream.push(proc_macro2::TokenTree::Literal(lit));
-                    Err(ParseError::literal(__span, crate::error::LitKind::Char))
+                    Err(ParseError::literal(__span, syan::error::LitKind::Char))
                 }
             }
             Some(token) => {
-                let __span = crate::span::Spanned::span(&token);
+                let __span = syan::span::Spanned::span(&token);
                 stream.push(token);
-                Err(ParseError::literal(__span, crate::error::LitKind::Char))
+                Err(ParseError::literal(__span, syan::error::LitKind::Char))
             }
             None => Err(ParseError::eof(Span::default())),
         }
@@ -125,9 +125,9 @@ impl Parse<proc_macro2::TokenTree> for Char {
 
 /// Shared scaffold for all `Literal`-based `Parse` impls: read one literal token and hand its
 /// string form to `f`; on `None` (or a non-literal token / EOF), push the token back and fail.
-fn parse_lit<T, S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
+fn parse_lit<T, S: syan::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
     stream: &mut S,
-    kind: crate::error::LitKind,
+    kind: syan::error::LitKind,
     f: impl FnOnce(&str) -> Option<T>,
 ) -> Result<T, ParseError<Span>> {
     match stream.next() {
@@ -137,14 +137,14 @@ fn parse_lit<T, S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::T
                 Some(value) => Ok(value),
                 None => {
                     let __span =
-                        crate::span::Spanned::span(&proc_macro2::TokenTree::Literal(lit.clone()));
+                        syan::span::Spanned::span(&proc_macro2::TokenTree::Literal(lit.clone()));
                     stream.push(proc_macro2::TokenTree::Literal(lit));
                     Err(ParseError::literal(__span, kind))
                 }
             }
         }
         Some(token) => {
-            let __span = crate::span::Spanned::span(&token);
+            let __span = syan::span::Spanned::span(&token);
             stream.push(token);
             Err(ParseError::literal(__span, kind))
         }
@@ -158,7 +158,7 @@ macro_rules! impl_parse_lit {
             type Error = ParseError<Span>;
 
             fn parse_stream<
-                __S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>,
+                __S: syan::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>,
             >(
                 stream: &mut __S,
             ) -> Result<Self, Self::Error> {
@@ -187,7 +187,7 @@ fn parse_raw(rest: &str) -> Option<(String, usize)> {
     }
 }
 
-impl_parse_lit!(Str, crate::error::LitKind::Str, |s: &str| {
+impl_parse_lit!(Str, syan::error::LitKind::Str, |s: &str| {
     (s.starts_with('"')
         && s.ends_with('"')
         && !s.starts_with('r')
@@ -198,24 +198,24 @@ impl_parse_lit!(Str, crate::error::LitKind::Str, |s: &str| {
     })
 });
 
-impl_parse_lit!(ByteStr, crate::error::LitKind::ByteStr, |s: &str| {
+impl_parse_lit!(ByteStr, syan::error::LitKind::ByteStr, |s: &str| {
     (s.starts_with("b\"") && s.ends_with('"') && !s.starts_with("br")).then(|| ByteStr {
         value: s[2..s.len() - 1].bytes().collect(),
     })
 });
 
-impl_parse_lit!(CStr, crate::error::LitKind::CStr, |s: &str| {
+impl_parse_lit!(CStr, syan::error::LitKind::CStr, |s: &str| {
     (s.starts_with("c\"") && s.ends_with('"') && !s.starts_with("cr")).then(|| CStr {
         value: s[2..s.len() - 1].to_string(),
     })
 });
 
-impl_parse_lit!(StrRaw, crate::error::LitKind::Str, |s: &str| {
+impl_parse_lit!(StrRaw, syan::error::LitKind::Str, |s: &str| {
     let (value, hash_count) = parse_raw(s.strip_prefix('r')?)?;
     Some(StrRaw { value, hash_count })
 });
 
-impl_parse_lit!(ByteStrRaw, crate::error::LitKind::ByteStr, |s: &str| {
+impl_parse_lit!(ByteStrRaw, syan::error::LitKind::ByteStr, |s: &str| {
     let (value, hash_count) = parse_raw(s.strip_prefix("br")?)?;
     Some(ByteStrRaw {
         value: value.bytes().collect(),
@@ -223,12 +223,12 @@ impl_parse_lit!(ByteStrRaw, crate::error::LitKind::ByteStr, |s: &str| {
     })
 });
 
-impl_parse_lit!(CStrRaw, crate::error::LitKind::CStr, |s: &str| {
+impl_parse_lit!(CStrRaw, syan::error::LitKind::CStr, |s: &str| {
     let (value, hash_count) = parse_raw(s.strip_prefix("cr")?)?;
     Some(CStrRaw { value, hash_count })
 });
 
-impl_parse_lit!(Integer, crate::error::LitKind::Int, |s: &str| {
+impl_parse_lit!(Integer, syan::error::LitKind::Int, |s: &str| {
     const SUFFIXES: &[&str] = &[
         "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
     ];
@@ -257,7 +257,7 @@ impl_parse_lit!(Integer, crate::error::LitKind::Int, |s: &str| {
     })
 });
 
-impl_parse_lit!(Float, crate::error::LitKind::Float, |s: &str| {
+impl_parse_lit!(Float, syan::error::LitKind::Float, |s: &str| {
     const SUFFIXES: &[&str] = &["f32", "f64"];
     if !s.contains('.') {
         return None;

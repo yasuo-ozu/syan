@@ -145,8 +145,8 @@ fn a_derived_node_unparses_its_group_field() {
 #[test]
 fn the_token_source_still_writes_one_group_token() {
     use proc_macro2::{Delimiter, TokenTree};
-    use syan::literal::Integer;
     use syan::nested::group::GroupParen;
+    use syan_literal::Integer;
     use template_quote::quote;
 
     let g: GroupParen<Integer, syan::source::proc_macro2::Span> =

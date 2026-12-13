@@ -24,12 +24,12 @@ use syan::source::string::Span;
 
 #[syan::parse::recurse]
 pub mod ast {
-    use syan::literal::Integer;
     use syan::nested::group::GroupParen;
     use syan::parse::Parse;
     use syan::source::string::Span;
     use syan::span::WithSpan;
     use syan::symbol::Token;
+    use syan_literal::Integer;
     use type_macro_derive_tricks::macro_derive;
 
     /// `atom (op atom)*`. A formatter keeps what was written, so it needs no

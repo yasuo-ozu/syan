@@ -21,8 +21,9 @@ jobs:
         run: |
           core=$(grep -m1 '^rust-version' core/Cargo.toml | cut -d'"' -f2)
           macro=$(grep -m1 '^rust-version' macro/Cargo.toml | cut -d'"' -f2)
-          if [ "$core" != "$macro" ]; then
-            echo "::error::rust-version differs: core=$core macro=$macro"
+          literal=$(grep -m1 '^rust-version' literal/Cargo.toml | cut -d'"' -f2)
+          if [ "$core" != "$macro" ] || [ "$core" != "$literal" ]; then
+            echo "::error::rust-version differs: core=$core macro=$macro literal=$literal"
             exit 1
           fi
           echo "version=$core" >> "$GITHUB_OUTPUT"
@@ -36,10 +37,10 @@ jobs:
       # `check`, never `test`: dev-dependencies carry higher MSRVs, and the
       # trybuild tests compare rustc diagnostics whose wording drifts by release.
       - name: Check (default features)
-        run: cargo check -p syan -p syan-macro
+        run: cargo check -p syan -p syan-macro -p syan-literal
 
       - name: Check (all features)
-        run: cargo check -p syan -p syan-macro --all-features
+        run: cargo check -p syan -p syan-macro -p syan-literal --all-features
 
       - name: Check (no default features)
-        run: cargo check -p syan -p syan-macro --no-default-features
+        run: cargo check -p syan -p syan-macro -p syan-literal --no-default-features

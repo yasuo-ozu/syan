@@ -1,8 +1,8 @@
 //! `Integer` parsed from text (`char`) and bytes (`u8`), not just from a `TokenTree`.
 
-use syan::literal::Integer;
 use syan::parse::Parse;
 use syan::symbol::Token;
+use syan_literal::Integer;
 
 type Text = syan::source::string::Span;
 

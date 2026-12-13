@@ -5,9 +5,9 @@
 //! punctuation rather than part of the literal.
 
 use super::Integer;
-use crate::error::ParseError;
-use crate::parse::Parse;
-use crate::span::WithSpan;
+use syan::error::ParseError;
+use syan::parse::Parse;
+use syan::span::WithSpan;
 
 /// Longest first, so `u128` is not mistaken for `u1` followed by `28`.
 const INT_SUFFIXES: &[&str] = &[
@@ -16,11 +16,11 @@ const INT_SUFFIXES: &[&str] = &[
 
 macro_rules! impl_integer_for_text_atom {
     ($slot:ty, $as_char:expr) => {
-        impl<Sp: crate::span::Span> Parse<WithSpan<$slot, Sp>> for Integer {
+        impl<Sp: syan::span::Span> Parse<WithSpan<$slot, Sp>> for Integer {
             type Error = ParseError<Sp>;
 
             fn parse_stream<
-                __S: crate::parse::parse_stream::ParseStream<Atom = WithSpan<$slot, Sp>>,
+                __S: syan::parse::parse_stream::ParseStream<Atom = WithSpan<$slot, Sp>>,
             >(
                 stream: &mut __S,
             ) -> Result<Self, Self::Error> {
@@ -44,7 +44,7 @@ macro_rules! impl_integer_for_text_atom {
                     while let Some(atom) = taken.pop() {
                         stream.push(atom);
                     }
-                    return Err(ParseError::literal(span, crate::error::LitKind::Int));
+                    return Err(ParseError::literal(span, syan::error::LitKind::Int));
                 }
 
                 // A trailing run of ASCII alphanumerics is a suffix only if it is a real one;
