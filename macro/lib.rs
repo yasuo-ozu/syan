@@ -20,6 +20,8 @@ fn random() -> u64 {
 /// # Field attributes
 ///
 /// - `#[group(self.field)]`, `#[joint]`, `#[alone]`, `#[default]` — grouping/spacing/skip controls.
+/// - `#[propagate(..)]` — inside a `#[recurse]` module only: write this field's bound on the listed
+///   positions or types instead of on the field type. See `#[recurse]`, "Splitting a wrapper's bound".
 ///
 /// A **mutually recursive** AST needs `#[recurse]` on the enclosing module: the per-field bounds this
 /// derive synthesizes would otherwise make each type's impl conditional on its sibling's, so neither
@@ -27,20 +29,23 @@ fn random() -> u64 {
 /// stream type needs no separate fix: `Parse::parse_stream` takes `&mut S` and recursive calls
 /// reborrow, so `S` is a fixed point.
 #[proc_macro_error]
-#[proc_macro_derive(Parse, attributes(group, syan, joint, alone,))]
+#[proc_macro_derive(Parse, attributes(group, syan, joint, alone, propagate))]
 pub fn parse_derive(input: TokenStream1) -> TokenStream1 {
-    let input: DeriveInput = parse_macro_input!(input);
+    let mut input: DeriveInput = parse_macro_input!(input);
+    let rejected = attribute::reject_propagate_outside_recurse(&mut input);
     let syan = input.attrs.get_syan();
     let trait_path: Path = parse_quote!(#syan::parse::parse::Parse);
-    attribute::parse(
+    let mut out = attribute::parse(
         &input.ident,
         &input.generics,
         &input.data,
         random(),
         &syan,
         &trait_path,
-    )
-    .into()
+        None,
+    );
+    out.extend(rejected);
+    out.into()
 }
 
 /// Derive `Unparse` — emit the type back to a token sink, field by field.
@@ -48,24 +53,28 @@ pub fn parse_derive(input: TokenStream1) -> TokenStream1 {
 /// # Field attributes
 ///
 /// - `#[group(self.field)]`, `#[joint]`, `#[alone]`, `#[default]` — grouping/spacing/skip controls.
+/// - `#[propagate(..)]` — inside a `#[recurse]` module only: write this field's bound on the listed
+///   positions or types instead of on the field type. See `#[recurse]`, "Splitting a wrapper's bound".
 ///
 /// As for `Parse`, a **mutually recursive** AST needs `#[recurse]` on the enclosing module — the
 /// per-field bounds synthesized here would otherwise make each impl conditional on its sibling's.
 #[proc_macro_error]
-#[proc_macro_derive(Unparse, attributes(group, syan, joint, alone,))]
+#[proc_macro_derive(Unparse, attributes(group, syan, joint, alone, propagate))]
 pub fn unparse(input: TokenStream1) -> TokenStream1 {
-    let input: DeriveInput = parse_macro_input!(input);
+    let mut input: DeriveInput = parse_macro_input!(input);
+    let rejected = attribute::reject_propagate_outside_recurse(&mut input);
     let syan = input.attrs.get_syan();
     let trait_path: Path = parse_quote!(#syan::parse::unparse::Unparse);
-    attribute::unparse(
+    let mut out = attribute::unparse(
         &input.ident,
         &input.generics,
         &input.data,
         random(),
         &syan,
         &trait_path,
-    )
-    .into()
+    );
+    out.extend(rejected);
+    out.into()
 }
 
 /// Derive `Spanned` — compute the type's span by folding (`Span::migrate`) its fields' spans.
@@ -73,16 +82,21 @@ pub fn unparse(input: TokenStream1) -> TokenStream1 {
 /// # Field attributes
 ///
 /// - `#[default]` — excludes a field from the span fold (and from the synthesized predicate).
+/// - `#[propagate(..)]` — inside a `#[recurse]` module only: write this field's bound on the listed
+///   positions or types instead of on the field type. See `#[recurse]`, "Splitting a wrapper's bound".
 ///
 /// Every folded field gets a `FieldTy: Spanned<Span = __Syan_Span>` predicate, which is what pins the
 /// invented span param. As for `Parse`/`Unparse`, a mutually recursive AST needs `#[recurse]`.
 #[proc_macro_error]
-#[proc_macro_derive(Spanned, attributes(group, syan, joint, alone,))]
+#[proc_macro_derive(Spanned, attributes(group, syan, joint, alone, propagate))]
 pub fn spanned(input: TokenStream1) -> TokenStream1 {
-    let input: DeriveInput = parse_macro_input!(input);
+    let mut input: DeriveInput = parse_macro_input!(input);
+    let rejected = attribute::reject_propagate_outside_recurse(&mut input);
     let syan = input.attrs.get_syan();
     let trait_path: Path = parse_quote!(#syan::span::Spanned);
-    attribute::spanned(&input, trait_path).into()
+    let mut out = attribute::spanned(&input, trait_path);
+    out.extend(rejected);
+    out.into()
 }
 
 #[proc_macro_error]
@@ -141,6 +155,114 @@ pub fn symbol(input: TokenStream1) -> TokenStream1 {
 /// constraint travels through unchanged — verbatim on the peeled cyclic bounds (admitted when the
 /// target is a cycle self head), and bound through the `SpannedBound` supertrait alias on the leaf
 /// bounds.
+///
+/// # Splitting a wrapper's bound: `#[propagate]`
+///
+/// The derives bound each field by its own type, `FieldTy: Tr<Atom>`, and decycle's peel reduces a
+/// cyclic bound to the cycle member inside it: `Vec<Item<S>>: Parse<A>` becomes `Item<S>: Parse<A>`,
+/// which is all `Vec`'s impl needs. A wrapper with a second, non-recursive parameter loses that
+/// parameter's bound: `Punctuated<Item<S>, Comma>: Parse<A>` also becomes just `Item<S>: Parse<A>`,
+/// and `Punctuated`'s impl, which needs `Comma: Parse<A>` as well, no longer applies (E0277).
+///
+/// `#[propagate(..)]` on such a field writes the bound on the types it lists instead, so there is
+/// nothing left for the peel to drop. It does so for every routed trait the type derives, with the
+/// trait's arguments and bindings unchanged (`Spanned<Span = _>` included):
+///
+/// ```text
+/// #[propagate(0, 1)]
+/// items: Punctuated<Item<S>, WithSpan<chars::Comma, S>>,
+/// // bounds:  Item<S>: Tr<A>,  WithSpan<chars::Comma, S>: Tr<A>
+/// ```
+///
+/// Each argument is one of:
+///
+/// - **A position**: an integer counting, from 0, the field type's type arguments as written (those
+///   of its last path segment, with lifetimes and consts skipped), or a tuple's elements. A dotted
+///   path reaches further in: `0.1` on `Vec<Pair<Item<S>, P>>` is `P`.
+/// - **A type**, bounded exactly as written. It does not have to appear in the field type.
+///
+/// The two can be mixed. `#[propagate]` with no list means `#[propagate(0)]`. A field without the
+/// attribute is bounded exactly as before.
+///
+/// **Groups.** Split into its content and delimiters, `Group<T, O, C>` parses only where the
+/// delimiters are atoms of their own, as on the text source: a token source holds a group as one
+/// `TokenTree::Group`, which no split bound covers. `Spanned` works on any source, and `Unparse`
+/// only with delimiters that are `Unparse` themselves, which syan's are not.
+///
+/// **Aliases.** Positions count the arguments *as written* and never see through an alias:
+/// `GroupParen<T, S>` exposes `T` and `S`, not the `Group<T, O, C>` it stands for, so
+/// `#[propagate(0, 1)]` on it would bound `S`. Name the hidden types instead:
+///
+/// ```text
+/// #[propagate(Vec<Item<S>>, WithSpan<chars::OpenParen, S>, WithSpan<chars::CloseParen, S>)]
+/// items: GroupParen<Vec<Item<S>>, S>,
+/// ```
+///
+/// The author is responsible for the list. It has to be what the field type's own impl needs: syan
+/// does not check it, and a wrong list surfaces as an ordinary E0277 on the generated body.
+///
+/// **`#[group]`.** On a `#[group(..)]` content field the attribute moves with the field into the
+/// generated substruct, so the substruct's bound is the split one. The substruct takes every generic
+/// parameter of the type it was generated from, so a listed type may name any of them.
+///
+/// `#[propagate]` only applies inside a `#[recurse]` module; on an ordinary derive it is an error.
+///
+/// **Error types.** Once a part's bound is a where-clause premise, its `Parse::Error` is a rigid
+/// projection: all that is known about it is the `Into<ParseError<..>>` every `Parse::Error` carries.
+/// A tuple of two or more lifts each element's error into `ParseError`, so it asks no more than
+/// that. `Punctuated` merges its item's and separator's errors with `UnionWith`, which no impl can
+/// resolve with an unknown type on the left, so the cycle's own error type is built to cover it.
+///
+/// The **leaves** of a cycle are the types its members parse that are not, and do not mention, a
+/// member of the cycle: a plain field's type (an enum variant's included) as much as a part a
+/// `#[propagate(..)]` lists. A `#[group]` holder is parsed through `GroupShape`, not `Parse`, so it
+/// is none. Every member of one cycle (strongly connected component) gets the same `Parse::Error`,
+/// the `UnionWith` fold of the leaves' errors,
+///
+/// ```text
+/// U = <<E1 as UnionWith<E2>>::Output as UnionWith<E3>>::Output ..   // Ei = <Leaf_i as Parse<A>>::Error
+/// ```
+///
+/// in a fixed order: members as declared, each one's own fields in order, then its `#[group]`
+/// contents, each leaf once. **`ParseError<SpanOf<A>>` leads the fold** when the cycle can fail with
+/// a `ParseError` no leaf accounts for: a `#[joint]` or `#[alone]` field, a `#[group]` holder, or a
+/// member inside a wrapper whose error is fixed to `ParseError` (a tuple of two or more, a group,
+/// `Joint`, `Unordered`, or any wrapper but `Box`, `Vec`, `VecDeque`, `HashSet`, `BTreeSet`,
+/// `[T; N]`, `Attempt`, `WithSpan`, `Option`, `Result`, `PhantomData` and `Punctuated`). A cycle
+/// with no leaves keeps the universal `ParseError<SpanOf<A>>`.
+///
+/// The body runs over `U` throughout: a field whose type is a leaf has its error lifted along the
+/// fold (`UnionWith::use_right` at its own step, `use_left` after), and every other field's error,
+/// a member's or a wrapper's around one, converts into `U`. Each member carries the premises that
+/// make that hold, naming leaves only, never a member, so they add no cycle: every leaf's
+/// `Leaf: Parse<A>`, the fold's own steps, `U: Into<ParseError<..>>`, and `U: UnionWith<U>`; with
+/// `ParseError` in the fold, `ParseError<..>: Into<U>`; with a member inside `Option`, `Result` or
+/// `PhantomData`, `Infallible: Into<U>`. A `#[propagate]`d leaf, the only kind a wrapper can hold
+/// next to a member, also gets `Ei: UnionWith<U>` and `U: UnionWith<Ei>`. Each union's `Output`
+/// converts into both `ParseError<..>` and `U`. So `Punctuated<Leaf, Member>`,
+/// `Punctuated<Member, Leaf>` and `Punctuated<Member, Member>` all work in any member. Under
+/// `#[recurse(structural)]`, whose engine keeps a bound on a member as it is written, that bound is
+/// written `Member: Parse<A, Error = U>`, so a member's error is `U` there too; the default engine
+/// needs no such help.
+///
+/// What `U` is at a concrete atom follows from the leaves, and the **first entry of the fold decides
+/// most**:
+///
+/// - **`ParseError` first**, whether it leads the fold or a leaf such as a `Token![..]` or an
+///   `Integer` comes first: `U` is `ParseError`, since `ParseError` takes on its right anything
+///   convertible into it. A later leaf with an error of its own is asked for nothing beyond the
+///   `Into<ParseError<..>>` every `Parse::Error` has, unless it is `#[propagate]`d: then it must also
+///   union with `ParseError` both ways (`MyError: UnionWith<ParseError<S>>`).
+/// - **A custom error first**, with no `ParseError` leading the fold: the fold starts from it, so it
+///   must union with the next leaf's error (`MyError: UnionWith<ParseError<S>>` when that one is
+///   `ParseError`). Put such a field after a `ParseError` one, or give its error that impl.
+/// - **Every leaf with the same custom error**, and nothing raising a `ParseError`: `U` is that
+///   error, which then only has to union with itself.
+/// - **`Infallible` leaves** drop out (`Infallible ∪ E` is `E`). A cycle whose leaves are all
+///   `Infallible`, with no `ParseError` source, cannot fail: `U` is `Infallible`.
+///
+/// A wrapper of your own around a member counts as a `ParseError` source; it should ask nothing of
+/// its parameters' errors beyond `Into`.
 ///
 /// # Preconditions
 ///

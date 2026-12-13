@@ -392,3 +392,125 @@ mod recurse_nonregular_arg {
         }
     }
 }
+
+// ── #[propagate] ───────────────────────────────────────────────────────────────────────────────
+//
+// `#[propagate]` only means something inside `#[recurse]`, and each malformed position is a clean
+// error at the attribute rather than a bound rustc reports somewhere inside the generated impl.
+
+/// `#[propagate]` splits the bound `#[recurse]` hands to decycle, so it only means something inside
+/// a `#[recurse]` module. On an ordinary derive it is a clean error at the attribute — reported once
+/// per derive, with the derive otherwise expanded as if the attribute were absent, so nothing
+/// follows it.
+#[subcrate(
+    ::syan,
+    ::syan_literal,
+    should_error = "`#[propagate]` only applies inside a `#[recurse]` module: it splits the bound `#[recurse]` hands to decycle, and an ordinary derive has none to split",
+    should_error = "Move this type into the `#[recurse]` module, or remove the attribute",
+    should_spanned = "#[propagate]",
+    error_count = 1
+)]
+mod recurse_propagate_outside {
+    use syan::parse::Parse;
+    use syan_literal::Integer;
+
+    #[derive(Parse)]
+    pub struct List {
+        #[propagate]
+        pub items: Vec<Integer>,
+    }
+}
+
+/// A `#[propagate]` position counts the field type's type arguments as written, from 0. One past
+/// the end is a clean error at the position, naming how many there are.
+#[subcrate(
+    ::syan,
+    ::syan_literal,
+    should_error = "`#[propagate]` position 2 is out of range",
+    should_error = "`Punctuated<Item<S>, WithSpan<chars::Comma, S>>` has 2 type arguments (positions count from 0)",
+    should_spanned = "2",
+    error_count = 1
+)]
+mod recurse_propagate_out_of_range {
+    #[syan::parse::recurse]
+    mod tree {
+        use syan::nested::punctuated::Punctuated;
+        use syan::span::WithSpan;
+        use syan::symbol::chars;
+        use syan_literal::Integer;
+
+        #[derive(syan::parse::Parse)]
+        pub struct List<S> {
+            #[propagate(0, 2)]
+            pub items: Punctuated<Item<S>, WithSpan<chars::Comma, S>>,
+        }
+
+        #[derive(syan::parse::Parse)]
+        pub enum Item<S> {
+            Num(Integer),
+            List(Box<List<S>>),
+        }
+    }
+}
+
+/// `#[propagate]` alone means position 0, and a field type with no type arguments has no position
+/// 0. The error names the type and points at listing the types to bound instead.
+#[subcrate(
+    ::syan,
+    ::syan_literal,
+    should_error = "`#[propagate]` cannot select position 0: `Integer` has no type arguments",
+    should_error = "List the types to bound instead, e.g. `#[propagate(Item<S>)]`",
+    should_spanned = "#[propagate]",
+    error_count = 1
+)]
+mod recurse_propagate_no_type_args {
+    #[syan::parse::recurse]
+    mod tree {
+        use syan::span::WithSpan;
+        use syan_literal::Integer;
+
+        #[derive(syan::parse::Parse)]
+        pub struct List<S> {
+            #[propagate]
+            pub head: Integer,
+            pub items: Vec<Item<S>>,
+        }
+
+        #[derive(syan::parse::Parse)]
+        pub enum Item<S> {
+            Num(WithSpan<Integer, S>),
+            List(Box<List<S>>),
+        }
+    }
+}
+
+/// Positions index a path type's type arguments or a tuple's elements. Any other field type — here
+/// an array — has no positions, and the error says so at the attribute.
+#[subcrate(
+    ::syan,
+    ::syan_literal,
+    should_error = "`#[propagate]` cannot select position 0: `[Integer; 2]` is not a path type or a tuple",
+    should_error = "List the types to bound instead, e.g. `#[propagate(Item<S>)]`",
+    should_spanned = "0",
+    error_count = 1
+)]
+mod recurse_propagate_non_path {
+    #[syan::parse::recurse]
+    mod tree {
+        use syan::span::WithSpan;
+        use syan_literal::Integer;
+
+        #[derive(syan::parse::Parse)]
+        pub struct List<S> {
+            #[propagate(0)]
+            pub pair: [Integer; 2],
+            pub items: Vec<Item<S>>,
+        }
+
+        #[derive(syan::parse::Parse)]
+        pub enum Item<S> {
+            Num(WithSpan<Integer, S>),
+            List(Box<List<S>>),
+        }
+    }
+}
