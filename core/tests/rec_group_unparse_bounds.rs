@@ -6,7 +6,7 @@
 //! `known-gaps-rustyfi-port.md`, found porting a 173-type grammar.
 //!
 //! `extract_unparse` pushed `FieldTy: Unparse<Atom>` for **every** field, including the holder. A
-//! holder never leaves through `Unparse` — it goes out via `GroupUnparse::unparse_group`, and the two
+//! holder never leaves through `Unparse` — it goes out via `EmptyGroup::fill`, and the two
 //! predicates covering that are pushed on the substruct branch. The extra bound is not merely
 //! redundant: `GroupUnparse` is implemented generically over the delimiter types (`group.rs:184`)
 //! but `Unparse for Group<..>` is **not** (only the `proc_macro2` `WithSpan<chars::OpenParen, _>`
@@ -14,9 +14,10 @@
 //! atom.
 //!
 //! `Angle` below stands in for the port's `ParenGroup<()>`: a holder implementing `GroupShape` and
-//! `GroupUnparse` at ONE CONCRETE atom and nothing else. Before the fix this file does not compile.
+//! `EmptyGroup` (through `GroupUnparse`) at ONE CONCRETE atom and nothing else. Before the fix this
+//! file does not compile.
 
-use syan::nested::group::{GroupShape, GroupUnparse};
+use syan::nested::group::{EmptyGroup, FilledVia, GroupShape, GroupUnparse};
 use syan::parse::unparse::Emitter;
 use syan::parse::{Parse, ParseStream, Unparse};
 use syan::source::proc_macro2::Span;
@@ -24,7 +25,7 @@ use template_quote::quote;
 
 use proc_macro2::TokenTree;
 
-/// A `< … >`-delimited holder. Deliberately implements the two group traits **only** — no `Unparse`,
+/// A `< … >`-delimited holder. Deliberately implements the group traits **only** — no `Unparse`,
 /// exactly like a consumer-defined delimiter pair.
 #[derive(Debug, Default, Clone)]
 pub struct Angle;
@@ -66,6 +67,22 @@ impl GroupShape<TokenTree> for Angle {
     }
 }
 
+// Filled, the holder is written by its `GroupUnparse` impl below.
+impl EmptyGroup<TokenTree> for Angle {
+    type Fill<'a, T>
+        = FilledVia<'a, Self, T>
+    where
+        Self: 'a,
+        T: Unparse<TokenTree>;
+
+    fn fill<'a, T>(&'a self, slot: T) -> Self::Fill<'a, T>
+    where
+        T: Unparse<TokenTree>,
+    {
+        FilledVia { holder: self, slot }
+    }
+}
+
 impl GroupUnparse<TokenTree> for Angle {
     fn unparse_group<Slot, E>(
         &self,
@@ -86,6 +103,14 @@ impl GroupUnparse<TokenTree> for Angle {
             proc_macro2::Spacing::Alone,
         )))
     }
+}
+
+/// The same holder outside any cycle.
+#[derive(Parse, Unparse)]
+pub struct Angled {
+    angle: Angle,
+    #[group(self.angle)]
+    inner: syan_literal::Integer,
 }
 
 #[syan::parse::recurse]
@@ -172,6 +197,20 @@ fn deeply_nested_round_trips() {
         src = quote! { < #src > };
     }
     let p: g::Pat = Parse::parse(src.clone()).unwrap();
+    let mut out = Vec::<TokenTree>::new();
+    p.unparse(&mut (&mut out)).unwrap();
+    assert_eq!(
+        out.into_iter()
+            .collect::<proc_macro2::TokenStream>()
+            .to_string(),
+        src.to_string(),
+    );
+}
+
+#[test]
+fn a_group_holder_outside_a_cycle_round_trips() {
+    let src = quote! { < 7 > };
+    let p: Angled = Parse::parse(src.clone()).unwrap();
     let mut out = Vec::<TokenTree>::new();
     p.unparse(&mut (&mut out)).unwrap();
     assert_eq!(

@@ -41,6 +41,41 @@ macro_rules! impl_group_unparse_tt {
             }
         }
 
+        // The same group with its delimiters borrowed, as `EmptyGroup` fills it from a holder.
+        impl<'a, T, S> Unparse<proc_macro2::TokenTree>
+            for Group<T, &'a WithSpan<punct::$open, S>, &'a WithSpan<punct::$close, S>>
+        where
+            T: Unparse<proc_macro2::TokenTree>,
+        {
+            fn unparse<E: crate::parse::unparse::Emitter<proc_macro2::TokenTree>>(
+                &self,
+                sink: &mut E,
+            ) -> Result<(), E::Error> {
+                emit_tt_group(&self.slot, proc_macro2::Delimiter::$delim, sink)
+            }
+        }
+
+        impl<S> EmptyGroup<proc_macro2::TokenTree>
+            for Group<(), WithSpan<punct::$open, S>, WithSpan<punct::$close, S>>
+        {
+            type Fill<'a, T>
+                = Group<T, &'a WithSpan<punct::$open, S>, &'a WithSpan<punct::$close, S>>
+            where
+                Self: 'a,
+                T: Unparse<proc_macro2::TokenTree>;
+
+            fn fill<'a, T>(&'a self, slot: T) -> Self::Fill<'a, T>
+            where
+                T: Unparse<proc_macro2::TokenTree>,
+            {
+                Group {
+                    open: &self.open,
+                    slot,
+                    close: &self.close,
+                }
+            }
+        }
+
         impl<S> GroupUnparse<proc_macro2::TokenTree>
             for Group<(), WithSpan<punct::$open, S>, WithSpan<punct::$close, S>>
         {
@@ -126,8 +161,9 @@ where
 // itself, since `Group` and `Unparse` are both foreign to it.
 //
 // It coexists with the per-delimiter `Unparse<TokenTree>` impls above because their delimiters are
-// `WithSpan<punct::*, S>`, and no `punct::*` type is `Unparse` for any atom. `GroupUnparse` already
-// relies on the same fact, and the token source keeps writing a group as one `TokenTree::Group`.
+// `WithSpan<punct::*, S>` or references to them, and no `punct::*` type is `Unparse` for any atom.
+// `GroupUnparse` and `EmptyGroup` rely on the same fact, and the token source keeps writing a group
+// as one `TokenTree::Group`.
 impl<Atom, T, O, C> Unparse<Atom> for Group<T, O, C>
 where
     T: Unparse<Atom>,
@@ -165,8 +201,9 @@ pub trait GroupShape<Atom: crate::span::Spanned>: Sized {
         Slot::Error: Into<ParseError<crate::span::SpanOf<Atom>>>;
 }
 
-/// The [`GroupShape`] counterpart for emitting: writes the delimited group back out around `slot`.
-/// Both the holder and the content are taken by reference, so nothing is cloned.
+/// Writes a delimiter holder back out around `slot`. Both the holder and the content are taken by
+/// reference, so nothing is cloned. A holder that implements it can implement [`EmptyGroup`] with
+/// [`FilledVia`] as its filled value.
 pub trait GroupUnparse<Atom> {
     /// Emit the delimiters around `slot`.
     fn unparse_group<Slot, E>(
@@ -229,6 +266,79 @@ where
     }
 }
 
+/// A pair of delimiters with no content yet, as [`GroupShape::parse_group`] produces it, filled
+/// with content for writing: the [`Unparse`] counterpart of [`GroupShape`], and what
+/// `#[derive(Unparse)]` uses for a `#[group(..)]` field.
+///
+/// [`fill`](Self::fill) puts the content between the holder's delimiters, borrowed, and the result
+/// is written with its own [`Unparse`] impl. For a [`Group`] holder the result is
+/// `Group<T, &O, &C>`, so the group's own impls write it and nothing is cloned.
+///
+/// The content type is a generic of [`Fill`](Self::Fill) and of `fill`, never of the trait, so the
+/// obligation `FieldTy: EmptyGroup<Atom>` names no content type — that is what lets a `#[recurse]`
+/// cycle pass through a `#[group]` field. Do not lift `T` to the trait.
+///
+/// A holder that writes its delimiters through [`GroupUnparse`] can use [`FilledVia`] as `Fill`.
+pub trait EmptyGroup<Atom> {
+    /// The holder's delimiters, borrowed, around a `T`.
+    type Fill<'a, T>: Unparse<Atom>
+    where
+        Self: 'a,
+        T: Unparse<Atom>;
+
+    /// Put `slot` between the delimiters.
+    fn fill<'a, T>(&'a self, slot: T) -> Self::Fill<'a, T>
+    where
+        T: Unparse<Atom>;
+}
+
+// Delimiters that are `Unparse` themselves: the filled group is written by the flat `Unparse` impl
+// above. A token source's delimiters are not, and it implements this per delimiter instead.
+impl<Atom, O, C> EmptyGroup<Atom> for Group<(), O, C>
+where
+    O: Unparse<Atom>,
+    C: Unparse<Atom>,
+{
+    type Fill<'a, T>
+        = Group<T, &'a O, &'a C>
+    where
+        Self: 'a,
+        T: Unparse<Atom>;
+
+    fn fill<'a, T>(&'a self, slot: T) -> Self::Fill<'a, T>
+    where
+        T: Unparse<Atom>,
+    {
+        Group {
+            open: &self.open,
+            slot,
+            close: &self.close,
+        }
+    }
+}
+
+/// [`EmptyGroup::Fill`] for a holder that writes itself around content with [`GroupUnparse`]:
+/// writing it calls [`GroupUnparse::unparse_group`] with the content.
+pub struct FilledVia<'a, H: ?Sized, T> {
+    /// The holder whose delimiters are written.
+    pub holder: &'a H,
+    /// The content written between them.
+    pub slot: T,
+}
+
+impl<Atom, H, T> Unparse<Atom> for FilledVia<'_, H, T>
+where
+    H: GroupUnparse<Atom> + ?Sized,
+    T: Unparse<Atom>,
+{
+    fn unparse<E: crate::parse::unparse::Emitter<Atom>>(
+        &self,
+        sink: &mut E,
+    ) -> Result<(), E::Error> {
+        self.holder.unparse_group(&self.slot, sink)
+    }
+}
+
 /// The delimiter types of a group, whatever it holds: `O` and `C` of `Group<T, O, C>`.
 ///
 /// Atom-free and implemented for every `Group`, so `<Group<(), O, C> as Delimiters>::Open` always
@@ -256,18 +366,6 @@ pub type GroupBrace<T, S> = Group<T, WithSpan<punct::OpenBrace, S>, WithSpan<pun
 pub type GroupBracket<T, S> =
     Group<T, WithSpan<punct::OpenBracket, S>, WithSpan<punct::CloseBracket, S>>;
 
-/// A pair of delimiters with no content yet, as produced by [`GroupShape::parse_group`]. Implemented
-/// by `Group<(), O, C>` to move content in and out of the holder.
-pub trait EmptyGroup {
-    /// The same delimiters holding a `Slot`.
-    type Fill<Slot>;
-
-    /// Put `slot` between the delimiters.
-    fn fill<Slot>(self, slot: Slot) -> Self::Fill<Slot>;
-    /// Take the content back out, leaving the delimiters empty.
-    fn unfill<Slot>(group: Self::Fill<Slot>) -> (Slot, Self);
-}
-
 impl<T, O, C> std::fmt::Display for Group<T, O, C>
 where
     T: std::fmt::Display,
@@ -285,27 +383,5 @@ impl<T, O, C> std::ops::Deref for Group<T, O, C> {
     type Target = T;
     fn deref(&self) -> &Self::Target {
         &self.slot
-    }
-}
-
-impl<O, C> EmptyGroup for Group<(), O, C> {
-    type Fill<Slot> = Group<Slot, O, C>;
-
-    fn unfill<Slot>(group: Self::Fill<Slot>) -> (Slot, Self) {
-        (
-            group.slot,
-            Group {
-                slot: (),
-                open: group.open,
-                close: group.close,
-            },
-        )
-    }
-    fn fill<Slot>(self, slot: Slot) -> Self::Fill<Slot> {
-        Group {
-            slot,
-            open: self.open,
-            close: self.close,
-        }
     }
 }

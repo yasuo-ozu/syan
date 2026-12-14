@@ -407,9 +407,9 @@ pub(crate) trait Adt {
                     // The group is entered through `GroupShape::parse_group`, whose content type is a
                     // METHOD generic. The two obligations that result are `FieldTy: GroupShape<Atom>`
                     // (says nothing about the content, so it is never a recursion edge) and
-                    // `Substruct: Parse<Atom>` (a bare head). The older `EmptyGroup::Fill` form bounded
-                    // a projection naming the substruct, which could be neither reduced nor
-                    // cycle-broken — see `nested::group::GroupShape`.
+                    // `Substruct: Parse<Atom>` (a bare head). An older form bounded a projection
+                    // naming the substruct (the holder filled with it), which could be neither
+                    // reduced nor cycle-broken — see `nested::group::GroupShape`.
                     let substruct_ident = &substruct.ident;
                     let slot_ty: Type = parse_quote!(#substruct_ident #ty_generics);
                     let group_shape: Path = parse_quote!(#syan::nested::group::GroupShape<#tp_atom>);
@@ -431,7 +431,7 @@ pub(crate) trait Adt {
                     // bound. A `#[group(..)]` holder is built by `GroupShape::parse_group`, covered
                     // by the two predicates pushed above. `Group` does have a generic `Parse` impl,
                     // so the spurious bound was satisfiable for syan's own holders — but not for a
-                    // consumer-defined one, which need only implement `GroupShape`/`GroupUnparse`.
+                    // consumer-defined one, which need only implement `GroupShape`/`EmptyGroup`.
                     // `#[propagate]` moves the bound onto the types it lists (see `propagate.rs`).
                     match propagated(field, field_ty) {
                         None => where_predicates.push(parse_bound(field_ty)),
@@ -539,11 +539,13 @@ pub(crate) trait Adt {
                     nonce,
                     true,
                 ) {
-                    // Mirror of the `Parse` side: emit through `GroupUnparse::unparse_group`, whose
-                    // content type is a METHOD generic. `FieldTy: GroupUnparse<Atom>` mentions no
-                    // content type (never a recursion edge) and the substruct bound has a bare head.
-                    // Both the holder `Clone` and the `Fill` HRTB projection are gone — the holder and
-                    // the content are passed by reference.
+                    // Mirror of the `Parse` side: fill the holder with the content substruct
+                    // through `EmptyGroup` and write the filled value with `Unparse`. For a `Group`
+                    // holder that value is `Group<Substruct, &O, &C>`, written by the group's own
+                    // impls. The content type is a generic of the GAT and of `fill`, so `FieldTy:
+                    // EmptyGroup<Atom>` mentions none (never a recursion edge) and the substruct
+                    // bound has a bare head. Nothing is cloned: the filled value borrows the
+                    // holder's delimiters and the substruct borrows the fields.
                     let mut sub_ty_generics = generics.clone();
                     sub_ty_generics
                         .params
@@ -552,25 +554,25 @@ pub(crate) trait Adt {
                         #{&substruct.ident}
                         #{sub_ty_generics.split_for_impl().1}
                     };
-                    let group_unparse: Path =
-                        parse_quote!(#syan::nested::group::GroupUnparse<#tp_atom>);
+                    let empty_group: Path =
+                        parse_quote!(#syan::nested::group::EmptyGroup<#tp_atom>);
                     ret.extend(quote! {
                         let __syan_slot = #{&substruct.ident} {
                             #(for subfield in &subfields) { #{&subfield.ident}, }
                             #field_phantom: ::core::marker::PhantomData
                         };
-                        <#field_ty as #group_unparse>::unparse_group(
-                            #field_ident, &__syan_slot, #v_sink
-                        )?;
+                        let __syan_filled =
+                            <#field_ty as #empty_group>::fill(#field_ident, __syan_slot);
+                        <_ as #trait_fullpath>::unparse(&__syan_filled, #v_sink)?;
                     });
 
-                    where_predicates.push(parse_quote!(#field_ty: #group_unparse));
+                    where_predicates.push(parse_quote!(#field_ty: #empty_group));
                     where_predicates
                         .push(parse_quote!(for<'syan_substruct_ref> #slot_ty: #trait_fullpath));
                     substructs.push(substruct);
                 } else {
                     // Only a field that really is unparsed gets the bound. A `#[group(..)]` holder
-                    // leaves through `GroupUnparse::unparse_group`, covered by the two predicates
+                    // leaves through `EmptyGroup::fill`, covered by the two predicates
                     // pushed above; the extra `FieldTy: Unparse<Atom>` is not merely redundant but
                     // unsatisfiable at any atom for a holder like `Group<(), LParenTok, RParenTok>`,
                     // which has no generic `Unparse` impl.
