@@ -191,37 +191,6 @@ fn leaves_with_one_custom_error_make_it_the_cycle_error_on_tokens() {
     assert_eq!(marks_render(&list), "!*!**?*?");
 }
 
-/// The same grammar through `#[recurse(structural)]`, whose engine keeps a bound on a member as
-/// written: it is written with the cycle's error type, so `List` and `Item` still agree on `NoBang`.
-#[syan::parse::recurse(structural)]
-mod marks_structural {
-    use super::{Bang, Question, Star};
-    use syan::parse::Parse;
-
-    #[derive(Parse)]
-    pub struct List {
-        pub open: Bang,
-        #[propagate]
-        pub items: Vec<Item>,
-        pub close: Question,
-    }
-
-    #[derive(Parse)]
-    pub enum Item {
-        List(List),
-        Star(Star),
-    }
-}
-
-#[test]
-fn the_structural_engine_agrees_on_the_custom_error() {
-    error_is::<marks_structural::List, Text, NoBang<Span>>();
-    error_is::<marks_structural::Item, Text, NoBang<Span>>();
-    let list: marks_structural::List = Parse::parse("!*!**?*?").unwrap();
-    assert_eq!(list.items.len(), 3);
-    assert!(marks_structural::List::parse("!*.?").is_err());
-}
-
 // ── A `#[propagate]`d leaf with a custom error, next to `ParseError` leaves ──────────────────────
 
 /// Leaves `Token![S => <]` first, so the cycle fails with `ParseError`. `Bang` sits in a

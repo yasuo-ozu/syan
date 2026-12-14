@@ -2,8 +2,11 @@
 
 pub use syan_macro::Unparse;
 
-// Defined (and announced for `#[decycle] use`) in `crate::decycle_traits` — see that module's docs.
-pub use crate::decycle_traits::Unparse;
+// Defined (and `#[decycle]`-annotated) in `crate::coinduction_traits` — see that module's docs.
+// A glob, not a named import: `#[traitdef]` binds a macro under the trait's own
+// name, and the explicit `pub use syan_macro::Unparse` above must keep that namespace.
+// An explicit item shadows a glob, so this brings the trait and drops the macro.
+pub use crate::coinduction_traits::*;
 
 impl<Atom, T> Unparse<Atom> for &'_ T
 where

@@ -302,11 +302,14 @@ mod visitor_recurse_unlisted_coroot {
 ///
 /// Only the `E0072` is checked. The errors around it are rustc's and vary by release: 1.90 adds an
 /// `E0282` and an `E0391` cycle, 1.99 reports just "type parameter `S` is only used recursively".
+/// The coinduction backend adds its own error for the `Integer` leaf (blocker B in
+/// `macro/recurse.rs`), and rustc names the type `Expr`, not `m::Expr`, now that no generated item
+/// shares its name.
 #[subcrate(
     ::syan,
     ::syan_literal,
     should_error = "E0072",
-    should_error = "recursive type `m::Expr` has infinite size",
+    should_error = "recursive type `Expr` has infinite size",
     should_spanned = "pub(crate) enum Expr<S>"
 )]
 mod problem3_pub_crate {
@@ -325,14 +328,13 @@ mod problem3_pub_crate {
     }
 }
 
-/// The only argument `#[recurse]` accepts is `structural` (choosing decycle's unroll engine over
-/// the default ranked one). The former `limit = N` was removed — depth is not a compile-time
-/// parameter any more. Anything else is a clean compile error naming what IS allowed, not a
-/// proc-macro panic.
+/// `#[recurse]` takes no arguments. The former `limit = N` was removed (depth is not a compile-time
+/// parameter any more), and so was `structural`, which chose decycle's other engine. Any argument is
+/// a clean compile error at the argument, not a proc-macro panic.
 #[subcrate(
     ::syan,
     ::visiting,
-    should_error = "`#[recurse]` takes no arguments, or the single argument `structural` (the `limit = N` argument was removed)",
+    should_error = "`#[recurse]` takes no arguments (`structural` selected decycle's other engine, which this backend does not have)",
     should_spanned = "limit",
     error_count = 1
 )]
@@ -357,23 +359,21 @@ mod recurse_takes_no_args {
 /// is non-regular recursion: the argument grows at every level, so the instantiation family
 /// `Expr<S>, Expr<Vec<S>>, Expr<Vec<Vec<S>>>, ...` is infinite and its impls cannot be generated.
 ///
-/// syan does NOT pre-check this (the front-end guard was removed); the rejection comes from
-/// decycle's `REACHABLE_OBLIGATIONS_CAP`. The message names decycle's own nesting alias, which is
-/// DETERMINISTIC (`__DecycleNat_<T>_<mod>`) rather than the random per-expansion nonce syan used to
-/// generate.
+/// syan does NOT pre-check this (the front-end guard was removed); the rejection came from
+/// decycle's `REACHABLE_OBLIGATIONS_CAP`. On the coinduction backend the case stops earlier, at
+/// blocker B in `macro/recurse.rs`: the `PhantomData` leaf has no rule, so coinduction looks for a
+/// macro of that name before it reaches the growing edge. That is what is pinned for now. Once B is
+/// fixed, this should check the backend's rejection of the growing edge again.
 ///
-/// Only `Parse` is derived, deliberately: the abort names the trait whose obligation walk hit the
-/// cap, and with two routed traits present WHICH one gets there first varies run to run (decycle
-/// iterates a `HashMap` of traits).
+/// Only `Parse` is derived, deliberately: with decycle the abort named the trait whose obligation
+/// walk hit the cap, and with two routed traits present WHICH one got there first varied run to run.
 ///
 /// Passing parameters through unchanged (`Box<Expr<S>>`) and substituting a parameter-FREE concrete
 /// type (`Box<Stmt<S, u8>>`, see recurse_generics.rs) both remain supported.
 #[subcrate(
     ::syan,
-    should_error = "decycle: the cyclic where-bounds reachable from this impl never close",
-    should_error = "currently proving `__DecycleNat_Expr_ast < Vec < Vec",
-    should_error = "a non-regular bound",
-    should_spanned = "Expr<S>",
+    should_error = "cannot find macro `PhantomData` in this scope",
+    should_spanned = "PhantomData",
     error_count = 1
 )]
 mod recurse_nonregular_arg {

@@ -4,7 +4,7 @@
 //! own impls: atom by atom on the text source, as one `TokenTree::Group` on the token source.
 //!
 //! Each shape runs outside a cycle and inside one, where the group's content reaches the type that
-//! holds it, under both `#[recurse]` engines. A group-typed cycle field marked
+//! holds it. A group-typed cycle field marked
 //! `#[propagate(group)]` is written the same way, filling its own delimiters. The text cases use
 //! this file's own delimiters, which are `Unparse` over text atoms and deliberately not `Clone`:
 //! filling borrows them. A custom holder is covered in `rec_group_unparse_bounds.rs`.
@@ -200,39 +200,9 @@ fn tokens_outside_a_cycle() {
 // ── Inside a cycle: the group's content reaches its holder's type ────────────────────────────────
 //
 // `List` reaches itself through `Vec<Item>` in its group, and `Pat` through `Box<Pat>` in its own.
-// The two engines get the same grammar.
 
 #[syan::parse::recurse]
-mod text_ranked {
-    use syan::nested::group::Group;
-    use syan::parse::{Parse, Unparse};
-
-    #[derive(Parse, Unparse)]
-    pub struct List {
-        pub b: Group<(), super::LBr, super::RBr>,
-        #[group(self.b)]
-        pub items: Vec<Item>,
-    }
-
-    #[derive(Parse, Unparse)]
-    pub enum Item {
-        Word(super::Word),
-        List(List),
-    }
-
-    #[derive(Parse, Unparse)]
-    pub enum Pat {
-        Leaf(super::Word),
-        Nest {
-            b: Group<(), super::LBr, super::RBr>,
-            #[group(self.b)]
-            inner: Box<Pat>,
-        },
-    }
-}
-
-#[syan::parse::recurse(structural)]
-mod text_structural {
+mod text_cycle {
     use syan::nested::group::Group;
     use syan::parse::{Parse, Unparse};
 
@@ -261,45 +231,16 @@ mod text_structural {
 }
 
 #[test]
-fn text_in_a_cycle_ranked() {
-    assert_eq!(text::<text_ranked::List>("[a [b] c]"), "[a[b]c]");
-    assert_eq!(text::<text_ranked::Pat>("[[x]]"), "[[x]]");
+fn text_in_a_cycle() {
+    assert_eq!(text::<text_cycle::List>("[a [b] c]"), "[a[b]c]");
+    assert_eq!(text::<text_cycle::Pat>("[[x]]"), "[[x]]");
     let src = nested_text(60);
-    assert_eq!(text::<text_ranked::Pat>(&src), src);
-}
-
-#[test]
-fn text_in_a_cycle_structural() {
-    assert_eq!(text::<text_structural::List>("[a [b] c]"), "[a[b]c]");
-    assert_eq!(text::<text_structural::Pat>("[[x]]"), "[[x]]");
-    let src = nested_text(60);
-    assert_eq!(text::<text_structural::Pat>(&src), src);
+    assert_eq!(text::<text_cycle::Pat>(&src), src);
 }
 
 #[cfg(feature = "proc_macro2")]
 #[syan::parse::recurse]
-mod tokens_ranked {
-    use syan::nested::group::GroupBracket;
-    use syan::parse::{Parse, Unparse};
-    use syan_literal::Integer;
-
-    #[derive(Parse, Unparse)]
-    pub struct List<S> {
-        pub b: GroupBracket<(), S>,
-        #[group(self.b)]
-        pub items: Vec<Item<S>>,
-    }
-
-    #[derive(Parse, Unparse)]
-    pub enum Item<S> {
-        Num(Integer),
-        List(List<S>),
-    }
-}
-
-#[cfg(feature = "proc_macro2")]
-#[syan::parse::recurse(structural)]
-mod tokens_structural {
+mod tokens_cycle {
     use syan::nested::group::GroupBracket;
     use syan::parse::{Parse, Unparse};
     use syan_literal::Integer;
@@ -320,28 +261,12 @@ mod tokens_structural {
 
 #[cfg(feature = "proc_macro2")]
 #[test]
-fn tokens_in_a_cycle_ranked() {
+fn tokens_in_a_cycle() {
     use syan::source::proc_macro2::Span;
     let src = template_quote::quote! { [1 [2] 3] };
-    assert_eq!(tokens::<tokens_ranked::List<Span>>(&src), src.to_string());
+    assert_eq!(tokens::<tokens_cycle::List<Span>>(&src), src.to_string());
     let src = nested_tokens(60);
-    assert_eq!(tokens::<tokens_ranked::List<Span>>(&src), src.to_string());
-}
-
-#[cfg(feature = "proc_macro2")]
-#[test]
-fn tokens_in_a_cycle_structural() {
-    use syan::source::proc_macro2::Span;
-    let src = template_quote::quote! { [1 [2] 3] };
-    assert_eq!(
-        tokens::<tokens_structural::List<Span>>(&src),
-        src.to_string()
-    );
-    let src = nested_tokens(60);
-    assert_eq!(
-        tokens::<tokens_structural::List<Span>>(&src),
-        src.to_string()
-    );
+    assert_eq!(tokens::<tokens_cycle::List<Span>>(&src), src.to_string());
 }
 
 // ── `#[propagate(group)]`: a group-typed cycle field ─────────────────────────────────────────────
@@ -350,34 +275,7 @@ fn tokens_in_a_cycle_structural() {
 // such a field as the content of a `#[group]` holder.
 
 #[syan::parse::recurse]
-mod propagated_ranked {
-    use syan::nested::group::Group;
-    use syan::parse::{Parse, Unparse};
-
-    #[derive(Parse, Unparse)]
-    pub struct List {
-        #[propagate(group)]
-        pub items: Group<Vec<Item>, super::LBr, super::RBr>,
-    }
-
-    #[derive(Parse, Unparse)]
-    pub struct Nested {
-        pub b: Group<(), super::LBr, super::RBr>,
-        #[group(self.b)]
-        #[propagate(group)]
-        pub inner: Group<Vec<Item>, super::LBr, super::RBr>,
-    }
-
-    #[derive(Parse, Unparse)]
-    pub enum Item {
-        Word(super::Word),
-        Nested(Nested),
-        List(List),
-    }
-}
-
-#[syan::parse::recurse(structural)]
-mod propagated_structural {
+mod propagated_cycle {
     use syan::nested::group::Group;
     use syan::parse::{Parse, Unparse};
 
@@ -404,21 +302,11 @@ mod propagated_structural {
 }
 
 #[test]
-fn propagated_group_ranked() {
+fn propagated_group() {
     assert_eq!(
-        text::<propagated_ranked::List>("[a [b c] [[d]]]"),
+        text::<propagated_cycle::List>("[a [b c] [[d]]]"),
         "[a[bc][[d]]]"
     );
     let src = nested_text(60);
-    assert_eq!(text::<propagated_ranked::Item>(&src), src);
-}
-
-#[test]
-fn propagated_group_structural() {
-    assert_eq!(
-        text::<propagated_structural::List>("[a [b c] [[d]]]"),
-        "[a[bc][[d]]]"
-    );
-    let src = nested_text(60);
-    assert_eq!(text::<propagated_structural::Item>(&src), src);
+    assert_eq!(text::<propagated_cycle::Item>(&src), src);
 }
