@@ -186,11 +186,11 @@ pub fn symbol(input: TokenStream1) -> TokenStream1 {
 /// - **`group`**, for a field whose type is a delimited group — `Group<T, O, C>`, or an alias whose
 ///   first type argument is the content, like `GroupParen<T, S>`. It bounds the field's *empty
 ///   shell*, the field type with its content replaced by `()`, on the shell trait each derive goes
-///   through: `GroupShape<A>` for `Parse` (the group's own impl), `GroupUnparse<A>` for `Unparse`,
-///   and the shell's two `Delimiters` for `Spanned`. To write the field, the derive builds the shell
-///   from clones of its two delimiters and calls `GroupUnparse` on it with the content, so for
-///   `Unparse` the delimiters are also bounded `Clone`. With nothing else listed, the content
-///   (position 0) is bounded too; otherwise the other items say how the content is bounded.
+///   through: `GroupShape<A>` for `Parse` (the group's own impl) and the shell's two `Delimiters`
+///   for `Spanned`. To write the field, the derive fills its own delimiters with its content, so
+///   for `Unparse` the field type itself is bounded `EmptyGroup<A>`, which asks nothing of the
+///   content. With nothing else listed, the content (position 0) is bounded too; otherwise the
+///   other items say how the content is bounded.
 ///
 /// They can be mixed. `#[propagate]` with no list means `#[propagate(0)]`. A field without the
 /// attribute is bounded exactly as before.
@@ -199,6 +199,7 @@ pub fn symbol(input: TokenStream1) -> TokenStream1 {
 /// #[propagate(group)]
 /// items: GroupParen<Vec<Item<S>>, S>,
 /// // bounds:  GroupParen<(), S>: GroupShape<A>,  Vec<Item<S>>: Parse<A>        (for Parse)
+/// //          GroupParen<Vec<Item<S>>, S>: EmptyGroup<A>,  Vec<Item<S>>: Unparse<A> (for Unparse)
 ///
 /// #[propagate(group, 0.0, 0.1)]
 /// items: GroupBrace<Punctuated<Item<S>, WithSpan<chars::Comma, S>>, S>,

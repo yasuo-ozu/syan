@@ -4,9 +4,10 @@
 //! own impls: atom by atom on the text source, as one `TokenTree::Group` on the token source.
 //!
 //! Each shape runs outside a cycle and inside one, where the group's content reaches the type that
-//! holds it, under both `#[recurse]` engines. The text cases use this file's own delimiters,
-//! which are `Unparse` over text atoms and deliberately not `Clone`: filling borrows them. A
-//! custom holder is covered in `rec_group_unparse_bounds.rs`.
+//! holds it, under both `#[recurse]` engines. A group-typed cycle field marked
+//! `#[propagate(group)]` is written the same way, filling its own delimiters. The text cases use
+//! this file's own delimiters, which are `Unparse` over text atoms and deliberately not `Clone`:
+//! filling borrows them. A custom holder is covered in `rec_group_unparse_bounds.rs`.
 
 use syan::error::ParseError;
 use syan::parse::unparse::Emitter;
@@ -341,4 +342,83 @@ fn tokens_in_a_cycle_structural() {
         tokens::<tokens_structural::List<Span>>(&src),
         src.to_string()
     );
+}
+
+// ── `#[propagate(group)]`: a group-typed cycle field ─────────────────────────────────────────────
+//
+// The field fills its own delimiters with its content, so they need not be `Clone`. `Nested` takes
+// such a field as the content of a `#[group]` holder.
+
+#[syan::parse::recurse]
+mod propagated_ranked {
+    use syan::nested::group::Group;
+    use syan::parse::{Parse, Unparse};
+
+    #[derive(Parse, Unparse)]
+    pub struct List {
+        #[propagate(group)]
+        pub items: Group<Vec<Item>, super::LBr, super::RBr>,
+    }
+
+    #[derive(Parse, Unparse)]
+    pub struct Nested {
+        pub b: Group<(), super::LBr, super::RBr>,
+        #[group(self.b)]
+        #[propagate(group)]
+        pub inner: Group<Vec<Item>, super::LBr, super::RBr>,
+    }
+
+    #[derive(Parse, Unparse)]
+    pub enum Item {
+        Word(super::Word),
+        Nested(Nested),
+        List(List),
+    }
+}
+
+#[syan::parse::recurse(structural)]
+mod propagated_structural {
+    use syan::nested::group::Group;
+    use syan::parse::{Parse, Unparse};
+
+    #[derive(Parse, Unparse)]
+    pub struct List {
+        #[propagate(group)]
+        pub items: Group<Vec<Item>, super::LBr, super::RBr>,
+    }
+
+    #[derive(Parse, Unparse)]
+    pub struct Nested {
+        pub b: Group<(), super::LBr, super::RBr>,
+        #[group(self.b)]
+        #[propagate(group)]
+        pub inner: Group<Vec<Item>, super::LBr, super::RBr>,
+    }
+
+    #[derive(Parse, Unparse)]
+    pub enum Item {
+        Word(super::Word),
+        Nested(Nested),
+        List(List),
+    }
+}
+
+#[test]
+fn propagated_group_ranked() {
+    assert_eq!(
+        text::<propagated_ranked::List>("[a [b c] [[d]]]"),
+        "[a[bc][[d]]]"
+    );
+    let src = nested_text(60);
+    assert_eq!(text::<propagated_ranked::Item>(&src), src);
+}
+
+#[test]
+fn propagated_group_structural() {
+    assert_eq!(
+        text::<propagated_structural::List>("[a [b c] [[d]]]"),
+        "[a[bc][[d]]]"
+    );
+    let src = nested_text(60);
+    assert_eq!(text::<propagated_structural::Item>(&src), src);
 }

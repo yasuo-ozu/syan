@@ -11,9 +11,9 @@ use crate::symbol::chars as punct;
 /// content, on a token source the whole group is one `TokenTree::Group`. [`Unparse`] writes the
 /// same two shapes: open, content and close one after another wherever the delimiters are
 /// `Unparse` themselves, and one `TokenTree::Group` on a token source. Inside a `#[recurse]` cycle,
-/// mark a field of this type `#[propagate(group)]`: its bounds are then written on that empty group
-/// ([`GroupShape`] and [`GroupUnparse`]), and the derived `Unparse` writes it by cloning the two
-/// delimiters into that empty group and calling [`GroupUnparse`] on it.
+/// mark a field of this type `#[propagate(group)]`: its `Parse` bound is then written on that empty
+/// group ([`GroupShape`]), and the derived `Unparse` writes it by filling its own delimiters with
+/// its content ([`EmptyGroup`]).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Group<T, O, C> {
@@ -55,8 +55,8 @@ macro_rules! impl_group_unparse_tt {
             }
         }
 
-        impl<S> EmptyGroup<proc_macro2::TokenTree>
-            for Group<(), WithSpan<punct::$open, S>, WithSpan<punct::$close, S>>
+        impl<U, S> EmptyGroup<proc_macro2::TokenTree>
+            for Group<U, WithSpan<punct::$open, S>, WithSpan<punct::$close, S>>
         {
             type Fill<'a, T>
                 = Group<T, &'a WithSpan<punct::$open, S>, &'a WithSpan<punct::$close, S>>
@@ -268,15 +268,18 @@ where
 
 /// A pair of delimiters with no content yet, as [`GroupShape::parse_group`] produces it, filled
 /// with content for writing: the [`Unparse`] counterpart of [`GroupShape`], and what
-/// `#[derive(Unparse)]` uses for a `#[group(..)]` field.
+/// `#[derive(Unparse)]` uses for a `#[group(..)]` field and for a `#[propagate(group)]` one.
 ///
 /// [`fill`](Self::fill) puts the content between the holder's delimiters, borrowed, and the result
-/// is written with its own [`Unparse`] impl. For a [`Group`] holder the result is
-/// `Group<T, &O, &C>`, so the group's own impls write it and nothing is cloned.
+/// is written with its own [`Unparse`] impl. For a [`Group`] the result is `Group<T, &O, &C>`, so
+/// the group's own impls write it and nothing is cloned. `fill` borrows only the delimiters and
+/// ignores whatever the group holds, so a full `Group<U, O, C>` is an `EmptyGroup` too, standing
+/// for its delimiters alone: that is how a `#[propagate(group)]` field fills its own delimiters
+/// with its content.
 ///
 /// The content type is a generic of [`Fill`](Self::Fill) and of `fill`, never of the trait, so the
-/// obligation `FieldTy: EmptyGroup<Atom>` names no content type — that is what lets a `#[recurse]`
-/// cycle pass through a `#[group]` field. Do not lift `T` to the trait.
+/// obligation `FieldTy: EmptyGroup<Atom>` asks nothing of the content — that is what lets a
+/// `#[recurse]` cycle pass through a `#[group]` field. Do not lift `T` to the trait.
 ///
 /// A holder that writes its delimiters through [`GroupUnparse`] can use [`FilledVia`] as `Fill`.
 pub trait EmptyGroup<Atom> {
@@ -293,8 +296,9 @@ pub trait EmptyGroup<Atom> {
 }
 
 // Delimiters that are `Unparse` themselves: the filled group is written by the flat `Unparse` impl
-// above. A token source's delimiters are not, and it implements this per delimiter instead.
-impl<Atom, O, C> EmptyGroup<Atom> for Group<(), O, C>
+// above. A token source's delimiters are not, and it implements this per delimiter instead. What
+// the group holds, `U`, is not part of the result.
+impl<Atom, U, O, C> EmptyGroup<Atom> for Group<U, O, C>
 where
     O: Unparse<Atom>,
     C: Unparse<Atom>,
@@ -343,9 +347,7 @@ where
 ///
 /// Atom-free and implemented for every `Group`, so `<Group<(), O, C> as Delimiters>::Open` always
 /// normalises to `O`. It is how `#[propagate(group)]` reaches the delimiters an alias like
-/// [`GroupParen`] hides: it bounds them `Spanned` for the derived `Spanned`, and `Clone` for the
-/// derived `Unparse`, which writes the field through [`GroupUnparse`] on an empty group holding
-/// clones of them.
+/// [`GroupParen`] hides, to bound them `Spanned` for the derived `Spanned`.
 pub trait Delimiters {
     /// The opening delimiter.
     type Open;

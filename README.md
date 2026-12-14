@@ -174,8 +174,8 @@ assert_eq!(l.items.slot.len(), 3);
 
 `group` bounds the group with its content taken out, the way a `#[group]` field's holder is bounded,
 so it works written out as `Group<T, O, C>`, through an alias, and on a token source, where a whole
-group is one token; to write it back out, the derive clones its two delimiters, so they have to be
-`Clone`, as syan's own are. Other wrappers take positions in the field type, or types written out:
+group is one token; to write it back out, the derive fills the group's own delimiters with its
+content without cloning. Other wrappers take positions in the field type, or types written out:
 `#[propagate(0, 1)]` on `Punctuated<Item<S>, WithSpan<chars::Comma, S>>` bounds the item and the
 comma, and `#[propagate(group, 0.0, 0.1)]` does the same for a `Punctuated` inside a group. Groups,
 `Punctuated` and tuples work for `Parse`, `Unparse` and `Spanned` alike, with the recursive type on

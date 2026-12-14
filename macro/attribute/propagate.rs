@@ -12,10 +12,11 @@
 //! and its two delimiters is wrong wherever the delimiters are not atoms: a token source holds a
 //! whole group as one `TokenTree::Group`, which only the group type's own impls know how to read and
 //! write. `group` bounds the field's *empty shell* instead — `X<(), ..>` — on the shell trait each
-//! derive goes through (`GroupShape` to parse; `GroupUnparse` to write, on a shell built from
-//! clones of the field's delimiters, which the shell's `Delimiters` bound `Clone`; the shell's
-//! `Delimiters` for a span). The shell names no content type, so decycle leaves it alone, and the
-//! delimiters an alias hides never have to be spelled.
+//! derive goes through (`GroupShape` to parse; the shell's `Delimiters` for a span). The shell
+//! names no content type, so decycle leaves it alone, and the delimiters an alias hides never have
+//! to be spelled. To write, the field fills its own delimiters with its content, bounded
+//! `EmptyGroup`: not a trait the cycle goes through, and a group's impl asks nothing of the
+//! content.
 //!
 //! The attribute is only meaningful inside `#[recurse]`, which expands the structural derives
 //! itself and strips the attribute from the type it emits. The ordinary derive therefore only ever
@@ -33,7 +34,7 @@ enum Arg {
     /// A type, bounded exactly as written.
     Type(Box<Type>),
     /// `group`: bound the field type's empty shell — its first type argument replaced by `()` — on
-    /// each derive's shell trait.
+    /// each derive's shell trait, or for `Unparse` the field type on `EmptyGroup`.
     Group { at: TokenStream },
 }
 
@@ -41,7 +42,8 @@ enum Arg {
 pub(crate) struct Propagation {
     /// Types bounded on the derive's own trait, `Ty: Tr<Atom>`.
     pub tys: Vec<Type>,
-    /// With `group`: the field type's empty shell, bounded on the derive's shell trait instead.
+    /// With `group`: the field type's empty shell, bounded on the derive's shell trait instead
+    /// (`Unparse` bounds the field type on `EmptyGroup` and only asks whether this is set).
     pub shell: Option<Type>,
 }
 

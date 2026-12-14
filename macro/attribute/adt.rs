@@ -586,36 +586,24 @@ pub(crate) trait Adt {
                             for bound_ty in tys {
                                 where_predicates.push(parse_quote!(#bound_ty: #trait_fullpath));
                             }
-                            // `group`: the field is written through `Group<(), O, C>:
-                            // GroupUnparse`, which a token source implements per delimiter, and not
-                            // through `Group<T, O, C>: Unparse`, whose impls need the content and
-                            // both delimiters bounded on their own. `GroupUnparse` takes the empty
-                            // group by reference, so one is built from clones of the field's
-                            // delimiters, reached through `Delimiters` so an alias need not spell
-                            // them.
-                            if let Some(shell) = shell {
-                                let group_unparse: Path =
-                                    parse_quote!(#syan::nested::group::GroupUnparse<#tp_atom>);
-                                let delimiters: Path =
-                                    parse_quote!(#syan::nested::group::Delimiters);
-                                where_predicates.push(parse_quote!(#shell: #group_unparse));
-                                where_predicates.push(parse_quote!(
-                                    <#shell as #delimiters>::Open: ::core::clone::Clone
-                                ));
-                                where_predicates.push(parse_quote!(
-                                    <#shell as #delimiters>::Close: ::core::clone::Clone
-                                ));
+                            // `group`: the field is written by filling its own delimiters with
+                            // its content through `EmptyGroup`, and not through `Group<T, O, C>:
+                            // Unparse`, whose impls need the content and both delimiters bounded
+                            // on their own. `EmptyGroup` is not a trait the cycle goes through
+                            // and a group's impl asks nothing of the content, so the bound stays
+                            // as written and the content is covered by the bounds above.
+                            if shell.is_some() {
+                                let empty_group: Path =
+                                    parse_quote!(#syan::nested::group::EmptyGroup<#tp_atom>);
+                                // Only a `#[group]` substruct's own reference can wrap a group.
+                                let group_ty = peel_refs(field_ty);
+                                where_predicates.push(parse_quote!(#group_ty: #empty_group));
                                 written_through = Some(quote!(
-                                    let __syan_shell: #shell = #syan::nested::group::Group {
-                                        open: ::core::clone::Clone::clone(&#field_ident.open),
-                                        slot: (),
-                                        close: ::core::clone::Clone::clone(&#field_ident.close),
-                                    };
-                                    <#shell as #group_unparse>::unparse_group(
-                                        &__syan_shell,
+                                    let __syan_filled = <#group_ty as #empty_group>::fill(
+                                        #field_ident,
                                         &#field_ident.slot,
-                                        #v_sink,
-                                    )?;
+                                    );
+                                    <_ as #trait_fullpath>::unparse(&__syan_filled, #v_sink)?;
                                 ));
                             }
                         }
