@@ -87,7 +87,7 @@ impl LitKind {
 ///
 /// The enum is `#[non_exhaustive]`, so a downstream `match` needs a `_` arm and variants are built
 /// through the constructors ([`expected`](Self::expected), [`other`](Self::other), …). `S` defaults
-/// to `()`, so an atom that carries no spans needs no annotation.
+/// to `()`, so a stream that tracks no position (`Span = ()`) needs no annotation.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

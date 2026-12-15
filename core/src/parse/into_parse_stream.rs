@@ -9,8 +9,10 @@ use super::ParseStream;
 pub trait IntoParseStream: Sized {
     /// The unit of input the resulting stream serves.
     type Atom;
+    /// The position type of the resulting stream.
+    type Span: crate::span::Span;
     /// The stream this becomes.
-    type Output: ParseStream<Atom = Self::Atom>;
+    type Output: ParseStream<Atom = Self::Atom, Span = Self::Span>;
 
     /// Build the stream.
     fn into_parse_stream(self) -> Self::Output;
@@ -21,6 +23,7 @@ where
     T: ParseStream,
 {
     type Atom = T::Atom;
+    type Span = T::Span;
     type Output = T;
 
     fn into_parse_stream(self) -> Self::Output {

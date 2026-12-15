@@ -12,10 +12,9 @@ use syan::error::{ParseError, UnionWith};
 use syan::nested::punctuated::Punctuated;
 use syan::parse::{Parse, ParseStream};
 use syan::source::string::Span;
-use syan::span::WithSpan;
 use syan_literal::Integer;
 
-type Atom = WithSpan<char, Span>;
+type Atom = char;
 
 /// A separator error syan does not know: where the `!` should have been.
 #[derive(Debug, PartialEq)]
@@ -37,22 +36,24 @@ impl From<NoBang> for ParseError<Span> {
 #[derive(Debug)]
 struct Bang;
 
-impl Parse<Atom> for Bang {
+impl Parse<Atom, Span> for Bang {
     type Error = NoBang;
-    fn parse_stream<P: ParseStream<Atom = Atom>>(stream: &mut P) -> Result<Self, NoBang> {
+    fn parse_stream<P: ParseStream<Atom = Atom, Span = Span>>(
+        stream: &mut P,
+    ) -> Result<Self, NoBang> {
         match stream.peek() {
-            Some(atom) if atom.slot == '!' => {
+            Some(atom) if *atom == '!' => {
                 stream.next();
                 Ok(Bang)
             }
-            Some(atom) => Err(NoBang(atom.span.clone())),
+            Some(_) => Err(NoBang(stream.span())),
             None => Err(NoBang(Span::default())),
         }
     }
 }
 
 /// Compiles only if `T` parses the text source and fails with `E`.
-fn error_is<T: Parse<Atom, Error = E>, E>() {}
+fn error_is<T: Parse<Atom, Span, Error = E>, E>() {}
 
 fn at(loc: usize) -> Span {
     Span {
@@ -76,7 +77,7 @@ fn union_takes_any_right_hand_side_that_fits() {
 #[test]
 fn punctuated_with_a_foreign_separator_error() {
     error_is::<Punctuated<Integer, Bang>, ParseError<Span>>();
-    let list = <Punctuated<Integer, Bang> as Parse<Atom>>::parse("1!2 ! 3 4").unwrap();
+    let list = <Punctuated<Integer, Bang> as Parse<Atom, Span>>::parse("1!2 ! 3 4").unwrap();
     let values: Vec<&str> = list.iter().map(|n| n.value.as_str()).collect();
     // `4` has no `!` before it, so the list ends at `3`.
     assert_eq!(values, ["1", "2", "3"]);
@@ -93,13 +94,13 @@ fn tuple_with_a_foreign_error_either_way_round() {
     error_is::<(Integer, Bang), ParseError<Span>>();
     error_is::<(Bang, Integer), ParseError<Span>>();
 
-    let (n, Bang) = <(Integer, Bang) as Parse<Atom>>::parse("7!").unwrap();
+    let (n, Bang) = <(Integer, Bang) as Parse<Atom, Span>>::parse("7!").unwrap();
     assert_eq!(n.value, "7");
-    let (Bang, n) = <(Bang, Integer) as Parse<Atom>>::parse("!8").unwrap();
+    let (Bang, n) = <(Bang, Integer) as Parse<Atom, Span>>::parse("!8").unwrap();
     assert_eq!(n.value, "8");
 
     // The `!`'s own error, lifted.
-    let Err(err) = <(Integer, Bang) as Parse<Atom>>::parse("7?") else {
+    let Err(err) = <(Integer, Bang) as Parse<Atom, Span>>::parse("7?") else {
         panic!("`?` is not `!`");
     };
     assert_eq!(err.span(), &at(1));

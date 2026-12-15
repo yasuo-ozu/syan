@@ -82,6 +82,11 @@ impl<I: Iterator> Tape<I> {
         self.extra.push(atom);
     }
 
+    /// The wrapped iterator, for a source that reads its position off it once it has run out.
+    pub fn get_ref(&self) -> &I {
+        &self.iter
+    }
+
     /// Number of checkpoints currently open.
     pub fn depth(&self) -> usize {
         self.saves.len()

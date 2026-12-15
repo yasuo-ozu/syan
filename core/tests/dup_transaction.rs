@@ -14,7 +14,7 @@ use syan::parse::ParseStream;
 use syan::source::string::{Span, Stream};
 use syan::span::WithSpan;
 
-type Atom = WithSpan<char, Span>;
+type Atom = char;
 
 fn stream_of(src: &str) -> Stream {
     Stream::new(src.to_string())
@@ -23,7 +23,7 @@ fn stream_of(src: &str) -> Stream {
 /// Drain what the stream will serve from here on, as a plain string so the
 /// assertions read as the input does.
 fn drain(s: &mut impl ParseStream<Atom = Atom>) -> String {
-    std::iter::from_fn(|| s.next()).map(|a| a.slot).collect()
+    std::iter::from_fn(|| s.next()).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -233,9 +233,9 @@ fn peek_agrees_with_next_after_a_rollback() {
         d.next();
         Err("fail")
     });
-    assert_eq!(s.peek().map(|a| a.slot), Some('a'));
+    assert_eq!(s.peek().copied(), Some('a'));
     assert_eq!(
-        s.next().map(|a| a.slot),
+        s.next(),
         Some('a'),
         "peek must predict next after a rollback"
     );
@@ -429,8 +429,8 @@ fn peek_inside_a_nested_scope_agrees_with_next() {
             i.next(); // 'b'
             Err("roll back to just after 'a'")
         });
-        let p = d.peek().map(|a| a.slot);
-        let n = d.next().map(|a| a.slot);
+        let p = d.peek().copied();
+        let n = d.next();
         assert_eq!(p, n, "peek must predict next inside an outer scope");
         assert_eq!(n, Some('b'));
         Err("outer fails too")
@@ -629,15 +629,15 @@ fn descent_instantiates_exactly_one_stream_type() {
     );
 }
 
-/// (5) `WithSpan::parse` wraps the stream in a function-local `SubStream`
-/// (span.rs:113), a THIRD wrapper alongside `Dup` and `&mut T`. Nesting
-/// `WithSpan` inside `WithSpan` should not compound it.
+/// (5) `WithSpan::parse` used to wrap the stream in a function-local `SubStream`,
+/// a THIRD wrapper alongside `Dup` and `&mut T`. Nesting `WithSpan` inside
+/// `WithSpan` should not compound any wrapper.
 #[test]
 fn substream_does_not_nest() {
     struct Probe;
-    impl syan::parse::Parse<Atom> for Probe {
+    impl syan::parse::Parse<Atom, Span> for Probe {
         type Error = syan::error::ParseError<Span>;
-        fn parse_stream<__S: syan::parse::ParseStream<Atom = Atom>>(
+        fn parse_stream<__S: syan::parse::ParseStream<Atom = Atom, Span = Span>>(
             stream: &mut __S,
         ) -> Result<Self, Self::Error> {
             note::<Atom>();
@@ -645,9 +645,10 @@ fn substream_does_not_nest() {
             Ok(Probe)
         }
     }
-    let _ = <WithSpan<Probe, Span> as syan::parse::Parse<Atom>>::parse(stream_of("ab"));
-    let _ =
-        <WithSpan<WithSpan<Probe, Span>, Span> as syan::parse::Parse<Atom>>::parse(stream_of("ab"));
+    let _ = <WithSpan<Probe, Span> as syan::parse::Parse<Atom, Span>>::parse(stream_of("ab"));
+    let _ = <WithSpan<WithSpan<Probe, Span>, Span> as syan::parse::Parse<Atom, Span>>::parse(
+        stream_of("ab"),
+    );
     let seen = taken();
     assert!(
         seen.len() <= 1,

@@ -4,36 +4,36 @@ pub use syan_macro::Parse;
 // that module's docs: its trampoline would otherwise collide with the derive re-export just above.
 pub use crate::decycle_traits::Parse;
 
-impl<Atom: crate::span::Spanned, Item> Parse<Atom> for Box<Item>
+impl<Atom, S: crate::span::Span, Item> Parse<Atom, S> for Box<Item>
 where
-    Item: Parse<Atom>,
+    Item: Parse<Atom, S>,
 {
     type Error = Item::Error;
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
+    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         Ok(Box::new(Item::parse_stream(&mut *stream)?))
     }
 }
 
-impl<Atom: crate::span::Spanned + Clone, Item> Parse<Atom> for Option<Item>
+impl<Atom: Clone, S: crate::span::Span, Item> Parse<Atom, S> for Option<Item>
 where
-    Item: Parse<Atom>,
+    Item: Parse<Atom, S>,
 {
     type Error = core::convert::Infallible;
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
+    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         Ok(stream.dup(|stream| Item::parse_stream(&mut *stream)).ok())
     }
 }
 
-impl<const N: usize, Atom: crate::span::Spanned, T> Parse<Atom> for [T; N]
+impl<const N: usize, Atom, S: crate::span::Span, T> Parse<Atom, S> for [T; N]
 where
-    T: Parse<Atom>,
+    T: Parse<Atom, S>,
 {
     type Error = T::Error;
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
+    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         let mut v = Vec::new();
@@ -44,30 +44,30 @@ where
     }
 }
 
-impl<Atom: crate::span::Spanned, T, E> Parse<Atom> for Result<T, E>
+impl<Atom, S: crate::span::Span, T, E> Parse<Atom, S> for Result<T, E>
 where
-    T: Parse<Atom, Error = E>,
+    T: Parse<Atom, S, Error = E>,
 {
     type Error = core::convert::Infallible;
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
+    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         Ok(T::parse_stream(&mut *stream))
     }
 }
 
-impl<Atom: crate::span::Spanned, T> Parse<Atom> for core::marker::PhantomData<T> {
+impl<Atom, S: crate::span::Span, T> Parse<Atom, S> for core::marker::PhantomData<T> {
     type Error = core::convert::Infallible;
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
+    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(
         _stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         Ok(Default::default())
     }
 }
 
-impl<Atom: crate::span::Spanned> Parse<Atom> for core::convert::Infallible {
-    type Error = crate::error::ParseError<crate::span::SpanOf<Atom>>;
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
+impl<Atom, S: crate::span::Span> Parse<Atom, S> for core::convert::Infallible {
+    type Error = crate::error::ParseError<S>;
+    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(
         _stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         panic!()

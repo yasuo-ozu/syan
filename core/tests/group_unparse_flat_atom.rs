@@ -6,7 +6,7 @@
 //! `TokenTree::Group`. A grammar over any other atom could parse a `Group` and not write it back, and
 //! it could not add the impl itself: `Group` and `Unparse` are both foreign to it.
 //!
-//! The atom here is the text source's `WithSpan<char, Span>`. The delimiters are this file's own
+//! The atom here is the text source's `char`. The delimiters are this file's own
 //! leaves rather than `chars::OpenParen`/`CloseParen`, because the built-in punctuation has no
 //! `Unparse` impl over text atoms; this file defines no `Group` impl of its own.
 
@@ -15,17 +15,8 @@ use syan::nested::group::Group;
 use syan::parse::unparse::Emitter;
 use syan::parse::{Parse, ParseStream, Unparse};
 use syan::source::string::Span;
-use syan::span::WithSpan;
 
-type Atom = WithSpan<char, Span>;
-
-/// An atom written back out. The span is not part of the round trip, so any one will do.
-fn atom(c: char) -> Atom {
-    WithSpan {
-        slot: c,
-        span: Span::default(),
-    }
-}
+type Atom = char;
 
 #[derive(Debug, PartialEq)]
 struct LParen;
@@ -39,17 +30,17 @@ struct Word(String);
 
 macro_rules! delimiter_leaf {
     ($ty:ident, $ch:literal) => {
-        impl Parse<Atom> for $ty {
+        impl Parse<Atom, Span> for $ty {
             type Error = ParseError<Span>;
 
-            fn parse_stream<S: ParseStream<Atom = Atom>>(
+            fn parse_stream<S: ParseStream<Atom = Atom, Span = Span>>(
                 stream: &mut S,
             ) -> Result<Self, Self::Error> {
                 match stream.next() {
-                    Some(a) if a.slot == $ch => Ok($ty),
+                    Some(a) if a == $ch => Ok($ty),
                     Some(a) => {
-                        let span = a.span.clone();
                         stream.push(a);
+                        let span = stream.span();
                         Err(ParseError::expected(span, concat!("`", $ch, "`")))
                     }
                     None => Err(ParseError::eof(Span::default())),
@@ -59,7 +50,7 @@ macro_rules! delimiter_leaf {
 
         impl Unparse<Atom> for $ty {
             fn unparse<E: Emitter<Atom>>(&self, sink: &mut E) -> Result<(), E::Error> {
-                sink.write_one(atom($ch))
+                sink.write_one($ch)
             }
         }
     };
@@ -68,13 +59,15 @@ macro_rules! delimiter_leaf {
 delimiter_leaf!(LParen, '(');
 delimiter_leaf!(RParen, ')');
 
-impl Parse<Atom> for Word {
+impl Parse<Atom, Span> for Word {
     type Error = ParseError<Span>;
 
-    fn parse_stream<S: ParseStream<Atom = Atom>>(stream: &mut S) -> Result<Self, Self::Error> {
-        let span = stream.peek().map(|a| a.span.clone()).unwrap_or_default();
+    fn parse_stream<S: ParseStream<Atom = Atom, Span = Span>>(
+        stream: &mut S,
+    ) -> Result<Self, Self::Error> {
+        let span = stream.span();
         let mut word = String::new();
-        while let Some(c) = stream.peek().map(|a| a.slot) {
+        while let Some(c) = stream.peek().copied() {
             if !c.is_alphanumeric() {
                 break;
             }
@@ -91,7 +84,7 @@ impl Parse<Atom> for Word {
 
 impl Unparse<Atom> for Word {
     fn unparse<E: Emitter<Atom>>(&self, sink: &mut E) -> Result<(), E::Error> {
-        self.0.chars().try_for_each(|c| sink.write_one(atom(c)))
+        self.0.chars().try_for_each(|c| sink.write_one(c))
     }
 }
 
@@ -101,7 +94,7 @@ type FlatParen<T> = Group<T, LParen, RParen>;
 fn unparse_to_string<T: Unparse<Atom>>(value: &T) -> String {
     let mut out: Vec<Atom> = Vec::new();
     value.unparse(&mut (&mut out)).unwrap();
-    out.into_iter().map(|a| a.slot).collect()
+    out.into_iter().collect()
 }
 
 #[test]

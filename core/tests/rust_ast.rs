@@ -99,12 +99,9 @@ pub struct Block<S, Expr0 = DefaultExpr<S>> {
 }
 
 pub struct ExpressionTerm;
-impl<Atom: syan::span::Spanned> Parse<Atom> for ExpressionTerm
-where
-    Atom: syan::span::Spanned,
-{
-    type Error = syan::error::ParseError<syan::span::SpanOf<Atom>>;
-    fn parse_stream<__S: syan::parse::ParseStream<Atom = Atom>>(
+impl<Atom, S: syan::span::Span> Parse<Atom, S> for ExpressionTerm {
+    type Error = syan::error::ParseError<S>;
+    fn parse_stream<__S: syan::parse::ParseStream<Atom = Atom, Span = S>>(
         _stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         Err(syan::error::ParseError::other(

@@ -1,9 +1,9 @@
 use super::*;
 
-impl Parse<proc_macro2::TokenTree> for Bool {
+impl Parse<proc_macro2::TokenTree, Span> for Bool {
     type Error = ParseError<Span>;
 
-    fn parse_stream<__S: syan::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
+    fn parse_stream<__S: ParseStream<Atom = proc_macro2::TokenTree, Span = Span>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         match stream.next() {
@@ -26,7 +26,7 @@ impl Parse<proc_macro2::TokenTree> for Bool {
                 stream.push(token);
                 Err(ParseError::literal(__span, syan::error::LitKind::Bool))
             }
-            None => Err(ParseError::eof(Span::default())),
+            None => Err(ParseError::eof(stream.span())),
         }
     }
 }
@@ -44,10 +44,10 @@ fn unescape(rest: &str) -> Option<char> {
     }
 }
 
-impl Parse<proc_macro2::TokenTree> for ByteChar {
+impl Parse<proc_macro2::TokenTree, Span> for ByteChar {
     type Error = ParseError<Span>;
 
-    fn parse_stream<__S: syan::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
+    fn parse_stream<__S: ParseStream<Atom = proc_macro2::TokenTree, Span = Span>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         match stream.next() {
@@ -78,15 +78,15 @@ impl Parse<proc_macro2::TokenTree> for ByteChar {
                 stream.push(token);
                 Err(ParseError::literal(__span, syan::error::LitKind::ByteChar))
             }
-            None => Err(ParseError::eof(Span::default())),
+            None => Err(ParseError::eof(stream.span())),
         }
     }
 }
 
-impl Parse<proc_macro2::TokenTree> for Char {
+impl Parse<proc_macro2::TokenTree, Span> for Char {
     type Error = ParseError<Span>;
 
-    fn parse_stream<__S: syan::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
+    fn parse_stream<__S: ParseStream<Atom = proc_macro2::TokenTree, Span = Span>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         match stream.next() {
@@ -118,14 +118,14 @@ impl Parse<proc_macro2::TokenTree> for Char {
                 stream.push(token);
                 Err(ParseError::literal(__span, syan::error::LitKind::Char))
             }
-            None => Err(ParseError::eof(Span::default())),
+            None => Err(ParseError::eof(stream.span())),
         }
     }
 }
 
 /// Shared scaffold for all `Literal`-based `Parse` impls: read one literal token and hand its
 /// string form to `f`; on `None` (or a non-literal token / EOF), push the token back and fail.
-fn parse_lit<T, S: syan::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
+fn parse_lit<T, S: ParseStream<Atom = proc_macro2::TokenTree, Span = Span>>(
     stream: &mut S,
     kind: syan::error::LitKind,
     f: impl FnOnce(&str) -> Option<T>,
@@ -148,18 +148,16 @@ fn parse_lit<T, S: syan::parse::parse_stream::ParseStream<Atom = proc_macro2::To
             stream.push(token);
             Err(ParseError::literal(__span, kind))
         }
-        None => Err(ParseError::eof(Span::default())),
+        None => Err(ParseError::eof(stream.span())),
     }
 }
 
 macro_rules! impl_parse_lit {
     ($Ty:ident, $kind:expr, $body:expr) => {
-        impl Parse<proc_macro2::TokenTree> for $Ty {
+        impl Parse<proc_macro2::TokenTree, Span> for $Ty {
             type Error = ParseError<Span>;
 
-            fn parse_stream<
-                __S: syan::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>,
-            >(
+            fn parse_stream<__S: ParseStream<Atom = proc_macro2::TokenTree, Span = Span>>(
                 stream: &mut __S,
             ) -> Result<Self, Self::Error> {
                 parse_lit(&mut *stream, $kind, $body)

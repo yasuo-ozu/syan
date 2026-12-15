@@ -1,4 +1,4 @@
-//! syan with `Atom = WithSpan<char, Span>` — the char source, same starting point as nom/chumsky.
+//! syan with `Atom = char` — the char source, same starting point as nom/chumsky.
 //!
 //! Both decycle engines are instantiated from one grammar definition: [`ranked`] (`#[recurse]`) and
 //! [`structural`] (`#[recurse(structural)]`). They must agree on results; `tests/agree.rs` checks it.
@@ -15,21 +15,20 @@
 use syan::error::ParseError;
 use syan::parse::{IntoParseStream, Parse};
 use syan::source::string::Span;
-use syan::span::WithSpan;
 
-pub type Atom = WithSpan<char, Span>;
+pub type Atom = char;
 
 /// Skip leading whitespace, then parse `T`.
 pub struct Ws<T>(pub T);
 
-impl<T: Parse<Atom>> Parse<Atom> for Ws<T> {
+impl<T: Parse<Atom, Span>> Parse<Atom, Span> for Ws<T> {
     type Error = T::Error;
-    fn parse_stream<__S: syan::parse::ParseStream<Atom = Atom>>(
+    fn parse_stream<__S: syan::parse::ParseStream<Atom = Atom, Span = Span>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         let s = stream.into_parse_stream();
         loop {
-            let ws = matches!(s.peek(), Some(a) if a.slot.is_whitespace());
+            let ws = matches!(s.peek(), Some(a) if a.is_whitespace());
             if ws {
                 s.next();
             } else {
@@ -43,16 +42,16 @@ impl<T: Parse<Atom>> Parse<Atom> for Ws<T> {
 /// A multi-digit decimal integer.
 pub struct Int(pub i64);
 
-impl Parse<Atom> for Int {
+impl Parse<Atom, Span> for Int {
     type Error = ParseError<Span>;
-    fn parse_stream<__S: syan::parse::ParseStream<Atom = Atom>>(
+    fn parse_stream<__S: syan::parse::ParseStream<Atom = Atom, Span = Span>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         let s = stream.into_parse_stream();
         let mut buf = String::new();
         loop {
             let d = match s.peek() {
-                Some(a) if a.slot.is_ascii_digit() => a.slot,
+                Some(&a) if a.is_ascii_digit() => a,
                 _ => break,
             };
             buf.push(d);
@@ -166,10 +165,10 @@ macro_rules! engine {
             pub fn parse(src: &str) -> Result<Expr, String> {
                 let mut stream = Stream::new(src.to_string());
                 let parsed =
-                    <g::Expr as Parse<Atom>>::parse_stream(&mut stream).map_err(|e| e.to_string())?;
+                    <g::Expr as Parse<Atom, _>>::parse_stream(&mut stream).map_err(|e| e.to_string())?;
                 // require full consumption, minus trailing whitespace
                 loop {
-                    let ws = matches!(stream.peek(), Some(a) if a.slot.is_whitespace());
+                    let ws = matches!(stream.peek(), Some(a) if a.is_whitespace());
                     if ws {
                         stream.next();
                     } else {
@@ -177,7 +176,7 @@ macro_rules! engine {
                     }
                 }
                 if let Some(a) = stream.peek() {
-                    return Err(format!("trailing input at {:?}", a.slot));
+                    return Err(format!("trailing input at {:?}", a));
                 }
                 Ok(lower_expr(&parsed))
             }

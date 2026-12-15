@@ -305,12 +305,16 @@ pub(crate) trait Adt {
         trait_path: &Path,
         cycle: Option<&CycleErrors>,
     ) -> TokenStream {
-        let (tp_atom, trait_fullpath, generic_params, ty_generics) =
-            atom_impl_header(generics, trait_path);
+        let tp_span: Ident = parse_quote!(__SyanMacro_Span);
+        let (tp_atom, _, mut generic_params, ty_generics) = atom_impl_header(generics, trait_path);
+        generic_params.push(parse_quote!(#tp_span));
+        let trait_fullpath: Path = parse_quote!(#trait_path<#tp_atom, #tp_span>);
         proc_macro_error::append_dummy(quote! {
-            impl< #generic_params > #trait_fullpath for #ident #ty_generics {
+            impl< #generic_params > #trait_fullpath for #ident #ty_generics
+            where #tp_span: #syan::span::Span
+            {
                 type Error = ::core::convert::Infallible;
-                fn parse_stream<__SyanMacro_S: #syan::parse::parse_stream::ParseStream<Atom = #tp_atom>>(
+                fn parse_stream<__SyanMacro_S: #syan::parse::parse_stream::ParseStream<Atom = #tp_atom, Span = #tp_span>>(
                     _stream: &mut __SyanMacro_S
                 ) -> ::core::result::Result<Self, Self::Error> {
                     ::core::unimplemented!()
@@ -320,13 +324,10 @@ pub(crate) trait Adt {
         let mut where_predicates: Punctuated<WherePredicate, token::Comma> = Punctuated::new();
         let v_stream: Ident = parse_quote!(__syan_stream);
 
-        where_predicates.push(parse_quote!(#tp_atom: #syan::span::Spanned));
+        where_predicates.push(parse_quote!(#tp_span: #syan::span::Span));
         where_predicates.push(parse_quote!(#tp_atom: ::core::clone::Clone));
-        // `ParseError` is generic over the span now, and the span of an error raised while parsing
-        // `Atom` is `<Atom as Spanned>::Span`. `Atom: Spanned` is already a bound of this impl
-        // (pushed a few lines above), so the projection is in scope for free.
-        let parse_error: Type =
-            parse_quote!(#syan::error::ParseError<#syan::span::SpanOf<#tp_atom>>);
+        // The span of an error is the stream's, `__SyanMacro_Span`: an atom carries none.
+        let parse_error: Type = parse_quote!(#syan::error::ParseError<#tp_span>);
         // A cycle member's body runs over the cycle's error type, every other over `ParseError`.
         let fold = LeafErrorFold::new(syan, &trait_fullpath, &parse_error, cycle);
         let tp_error_final: Type = match &fold {
@@ -362,7 +363,7 @@ pub(crate) trait Adt {
             };
             match (&fold, cycle.and_then(|c| c.bind_members.as_ref())) {
                 (Some(_), Some(members)) if bare_member(members) => parse_quote!(
-                    #ty: #trait_path<#tp_atom, Error = #tp_error_final>
+                    #ty: #trait_path<#tp_atom, #tp_span, Error = #tp_error_final>
                 ),
                 _ => parse_quote!(#ty: #trait_fullpath),
             }
@@ -412,7 +413,7 @@ pub(crate) trait Adt {
                     let substruct_ident = &substruct.ident;
                     let slot_ty: Type = parse_quote!(#substruct_ident #ty_generics);
                     let grouped_parse: Path =
-                        parse_quote!(#syan::_imp::group::GroupedParse<#tp_atom>);
+                        parse_quote!(#syan::_imp::group::GroupedParse<#tp_atom, #tp_span>);
                     ret.extend(quote!(
                         let (__syan_slot, #field_ident) = ::core::result::Result::map_err(
                             <#field_ty as #grouped_parse>::parse_holder::<#slot_ty, _>(
@@ -453,7 +454,7 @@ pub(crate) trait Adt {
                             if let Some(content) = &propagation.content {
                                 let grouped: Path = parse_quote!(#syan::nested::group::Grouped);
                                 let grouped_parse: Path =
-                                    parse_quote!(#syan::_imp::group::GroupedParse<#tp_atom>);
+                                    parse_quote!(#syan::_imp::group::GroupedParse<#tp_atom, #tp_span>);
                                 let empty: Type =
                                     parse_quote!(<#field_ty as #grouped>::With<()>);
                                 where_predicates.push(parse_quote!(#empty: #grouped_parse));
@@ -513,7 +514,7 @@ pub(crate) trait Adt {
             #(if !where_predicates.is_empty()) { where #where_predicates}
             {
                 type Error = #tp_error_final;
-                fn parse_stream<__SyanMacro_S: #syan::parse::parse_stream::ParseStream<Atom = #tp_atom>>(
+                fn parse_stream<__SyanMacro_S: #syan::parse::parse_stream::ParseStream<Atom = #tp_atom, Span = #tp_span>>(
                     #v_stream: &mut __SyanMacro_S
                 ) -> ::core::result::Result<Self, Self::Error> {
                     #inner

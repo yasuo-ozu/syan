@@ -21,12 +21,12 @@ use crate::span::Span;
 macro_rules! impl_for_collection {
     () => {};
     ([$item:ident $($p:tt)*] $self:ty, $($t:tt)*) => {
-        impl<Atom: Clone + crate::span::Spanned, $item $($p)*> Parse<Atom> for $self
+        impl<Atom: Clone, S: Span, $item $($p)*> Parse<Atom, S> for $self
         where
-            $item: Parse<Atom>,
+            $item: Parse<Atom, S>,
         {
             type Error = $item::Error;
-            fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(stream: &mut __S) -> Result<Self, Self::Error> {
+            fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(stream: &mut __S) -> Result<Self, Self::Error> {
                 let mut v: Self = Default::default();
                 let mut first = true;
                 while let Ok(item) = stream.dup(|stream| {

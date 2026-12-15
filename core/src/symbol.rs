@@ -17,7 +17,7 @@ pub mod chars {
     /// `char` symbol types; it is implemented only by the blanket impl in this crate (gated on each
     /// `char` type being `Parse<Atom>`), never by hand. Implementing it manually could assert the
     /// invariant for an `Atom` that cannot in fact parse every symbol.
-    pub unsafe trait AtomParsedToAllChars {}
+    pub unsafe trait AtomParsedToAllChars<S> {}
 
     macro_rules! impl_char {
         ((@add_doc $name:ident $(($token:tt))?  $char:literal)) => {
@@ -60,9 +60,9 @@ pub mod chars {
                 }
             )*
 
-            unsafe impl<Atom: crate::span::Spanned> AtomParsedToAllChars for Atom
+            unsafe impl<Atom, S: crate::span::Span> AtomParsedToAllChars<S> for Atom
             where
-                $($name: crate::parse::Parse<Atom>,)*
+                $($name: crate::parse::Parse<Atom, S>,)*
             {}
 
             #[doc(hidden)]
@@ -195,14 +195,14 @@ mod imp {
         }
     }
 
-    impl<Atom, T> crate::parse::Parse<Atom> for _Symbol<T>
+    impl<Atom, S: crate::span::Span, T> crate::parse::Parse<Atom, S> for _Symbol<T>
     where
-        Atom: crate::span::Spanned + super::chars::AtomParsedToAllChars,
-        T: crate::parse::Parse<Atom>,
+        Atom: super::chars::AtomParsedToAllChars<S>,
+        T: crate::parse::Parse<Atom, S>,
     {
         type Error = T::Error;
 
-        fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
+        fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(
             stream: &mut __S,
         ) -> Result<Self, Self::Error> {
             T::parse_stream(&mut *stream)?;
@@ -213,7 +213,9 @@ mod imp {
     impl<Atom, T> crate::parse::Unparse<Atom> for _Symbol<T>
     where
         T: Default + core::fmt::Display,
-        Atom: From<String> + super::chars::AtomParsedToAllChars,
+        Atom: From<String>
+            + crate::span::Spanned
+            + super::chars::AtomParsedToAllChars<<Atom as crate::span::Spanned>::Span>,
     {
         fn unparse<S: crate::parse::unparse::Emitter<Atom>>(
             &self,

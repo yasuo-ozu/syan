@@ -21,10 +21,8 @@ use syan::parse::{Parse, ParseStream};
 use syan::source::string::Span;
 use syan::span::{Spanned, WithSpan};
 
-type Text = WithSpan<char, Span>;
-
-/// Compiles only if `T` parses `A` and fails with `E`.
-fn error_is<T: Parse<A, Error = E>, A: Spanned, E>() {}
+/// Compiles only if `T` parses `A` over a stream with span `S`, and fails with `E`.
+fn error_is<T: Parse<A, S, Error = E>, A, S: syan::span::Span, E>() {}
 
 /// The text of an integer leaf.
 fn int<S>(n: &WithSpan<syan_literal::Integer, S>) -> &str {
@@ -93,26 +91,26 @@ macro_rules! mark {
         #[derive(Debug)]
         pub struct $name;
 
-        impl<S: syan::span::Span> Parse<WithSpan<char, S>> for $name {
+        impl<S: syan::span::Span> Parse<char, S> for $name {
             type Error = $err<S>;
-            fn parse_stream<P: ParseStream<Atom = WithSpan<char, S>>>(
+            fn parse_stream<P: ParseStream<Atom = char, Span = S>>(
                 stream: &mut P,
             ) -> Result<Self, Self::Error> {
                 match stream.peek() {
-                    Some(atom) if atom.slot == $ch => {
+                    Some(atom) if *atom == $ch => {
                         stream.next();
                         Ok($name)
                     }
-                    Some(atom) => Err($err(atom.span.clone())),
+                    Some(_) => Err($err(stream.span())),
                     None => Err($err(S::default())),
                 }
             }
         }
 
         #[cfg(feature = "proc_macro2")]
-        impl Parse<proc_macro2::TokenTree> for $name {
+        impl Parse<proc_macro2::TokenTree, syan::source::proc_macro2::Span> for $name {
             type Error = $err<syan::source::proc_macro2::Span>;
-            fn parse_stream<P: ParseStream<Atom = proc_macro2::TokenTree>>(
+            fn parse_stream<P: ParseStream<Atom = proc_macro2::TokenTree, Span = syan::source::proc_macro2::Span>>(
                 stream: &mut P,
             ) -> Result<Self, Self::Error> {
                 match stream.next() {
@@ -171,8 +169,8 @@ fn marks_render(list: &marks::List) -> String {
 
 #[test]
 fn leaves_with_one_custom_error_make_it_the_cycle_error() {
-    error_is::<marks::List, Text, NoBang<Span>>();
-    error_is::<marks::Item, Text, NoBang<Span>>();
+    error_is::<marks::List, char, Span, NoBang<Span>>();
+    error_is::<marks::Item, char, Span, NoBang<Span>>();
     let list: marks::List = Parse::parse("!*!**?*?").unwrap();
     assert_eq!(marks_render(&list), "!*!**?*?");
     // `.` is no item, so `?` is missing there: `Question`'s own `NoBang`, lifted unchanged.
@@ -186,7 +184,7 @@ fn leaves_with_one_custom_error_make_it_the_cycle_error() {
 #[test]
 fn leaves_with_one_custom_error_make_it_the_cycle_error_on_tokens() {
     type Pm2 = syan::source::proc_macro2::Span;
-    error_is::<marks::List, proc_macro2::TokenTree, NoBang<Pm2>>();
+    error_is::<marks::List, proc_macro2::TokenTree, Pm2, NoBang<Pm2>>();
     let list: marks::List = Parse::parse(template_quote::quote! { ! * ! * * ? * ? }).unwrap();
     assert_eq!(marks_render(&list), "!*!**?*?");
 }
@@ -215,8 +213,8 @@ mod marks_structural {
 
 #[test]
 fn the_structural_engine_agrees_on_the_custom_error() {
-    error_is::<marks_structural::List, Text, NoBang<Span>>();
-    error_is::<marks_structural::Item, Text, NoBang<Span>>();
+    error_is::<marks_structural::List, char, Span, NoBang<Span>>();
+    error_is::<marks_structural::Item, char, Span, NoBang<Span>>();
     let list: marks_structural::List = Parse::parse("!*!**?*?").unwrap();
     assert_eq!(list.items.len(), 3);
     assert!(marks_structural::List::parse("!*.?").is_err());
@@ -265,7 +263,7 @@ fn separated_render<S: syan::span::Span>(list: &separated::List<S>) -> String {
 
 #[test]
 fn a_propagated_custom_leaf_after_a_parse_error_leaf() {
-    error_is::<separated::List<Span>, Text, ParseError<Span>>();
+    error_is::<separated::List<Span>, char, Span, ParseError<Span>>();
     let list: separated::List<Span> = Parse::parse("<1 ! <2 ! 3> ! 4>").unwrap();
     assert_eq!(separated_render(&list), "<1!<2!3>!4>");
 }
@@ -274,7 +272,7 @@ fn a_propagated_custom_leaf_after_a_parse_error_leaf() {
 #[test]
 fn a_propagated_custom_leaf_after_a_parse_error_leaf_on_tokens() {
     type Pm2 = syan::source::proc_macro2::Span;
-    error_is::<separated::List<Pm2>, proc_macro2::TokenTree, ParseError<Pm2>>();
+    error_is::<separated::List<Pm2>, proc_macro2::TokenTree, Pm2, ParseError<Pm2>>();
     let list: separated::List<Pm2> =
         Parse::parse(template_quote::quote! { <1 ! <2 ! 3> ! 4> }).unwrap();
     assert_eq!(separated_render(&list), "<1!<2!3>!4>");
@@ -324,7 +322,7 @@ fn dotted_render<S: syan::span::Span>(list: &dotted::List<S>) -> String {
 
 #[test]
 fn a_plain_custom_leaf_after_a_parse_error_leaf() {
-    error_is::<dotted::List<Span>, Text, ParseError<Span>>();
+    error_is::<dotted::List<Span>, char, Span, ParseError<Span>>();
     let list: dotted::List<Span> = Parse::parse("<1 . <2 .> 3>").unwrap();
     assert_eq!(dotted_render(&list), "<1 . <2 .> 3>");
 }
@@ -333,7 +331,7 @@ fn a_plain_custom_leaf_after_a_parse_error_leaf() {
 #[test]
 fn a_plain_custom_leaf_after_a_parse_error_leaf_on_tokens() {
     type Pm2 = syan::source::proc_macro2::Span;
-    error_is::<dotted::List<Pm2>, proc_macro2::TokenTree, ParseError<Pm2>>();
+    error_is::<dotted::List<Pm2>, proc_macro2::TokenTree, Pm2, ParseError<Pm2>>();
     let list: dotted::List<Pm2> = Parse::parse(template_quote::quote! { <1 . <2 .> 3> }).unwrap();
     assert_eq!(dotted_render(&list), "<1 . <2 .> 3>");
 }
@@ -383,8 +381,8 @@ fn two_render<S: syan::span::Span>(list: &two::List<S>) -> String {
 
 #[test]
 fn parse_error_leaves_give_parse_error() {
-    error_is::<two::List<Span>, Text, ParseError<Span>>();
-    error_is::<two::Item<Span>, Text, ParseError<Span>>();
+    error_is::<two::List<Span>, char, Span, ParseError<Span>>();
+    error_is::<two::Item<Span>, char, Span, ParseError<Span>>();
     let list: two::List<Span> = Parse::parse("2<1, 1<5>>").unwrap();
     assert_eq!(two_render(&list), "2<1,1<5>>");
     assert!(two::List::<Span>::parse("2<1,").is_err());
@@ -394,7 +392,7 @@ fn parse_error_leaves_give_parse_error() {
 #[test]
 fn parse_error_leaves_on_tokens() {
     type Pm2 = syan::source::proc_macro2::Span;
-    error_is::<two::List<Pm2>, proc_macro2::TokenTree, ParseError<Pm2>>();
+    error_is::<two::List<Pm2>, proc_macro2::TokenTree, Pm2, ParseError<Pm2>>();
     let list: two::List<Pm2> = Parse::parse(template_quote::quote! { 2<1, 1<5>> }).unwrap();
     assert_eq!(two_render(&list), "2<1,1<5>>");
 }
@@ -429,7 +427,7 @@ mod optional_comma {
 
 #[test]
 fn an_infallible_propagated_leaf_after_parse_error_leaves() {
-    error_is::<optional_comma::List<Span>, Text, ParseError<Span>>();
+    error_is::<optional_comma::List<Span>, char, Span, ParseError<Span>>();
     let list: optional_comma::List<Span> = Parse::parse("<1, <2 3>, 4>").unwrap();
     assert_eq!(list.items.len(), 3);
     assert!(optional_comma::List::<Span>::parse("<1 2").is_err());
@@ -439,7 +437,7 @@ fn an_infallible_propagated_leaf_after_parse_error_leaves() {
 #[test]
 fn an_infallible_propagated_leaf_after_parse_error_leaves_on_tokens() {
     type Pm2 = syan::source::proc_macro2::Span;
-    error_is::<optional_comma::List<Pm2>, proc_macro2::TokenTree, ParseError<Pm2>>();
+    error_is::<optional_comma::List<Pm2>, proc_macro2::TokenTree, Pm2, ParseError<Pm2>>();
     let list: optional_comma::List<Pm2> =
         Parse::parse(template_quote::quote! { <1, <2 3>, 4> }).unwrap();
     assert_eq!(list.items.len(), 3);
@@ -473,7 +471,7 @@ mod infallible_first {
 
 #[test]
 fn an_infallible_leaf_first_then_parse_error_leaves() {
-    error_is::<infallible_first::List<Span>, Text, ParseError<Span>>();
+    error_is::<infallible_first::List<Span>, char, Span, ParseError<Span>>();
     let list: infallible_first::List<Span> = Parse::parse("2<1 1<5>>").unwrap();
     assert_eq!(list.count.as_ref().map(int), Some("2"));
     assert_eq!(list.items.len(), 2);
@@ -500,8 +498,8 @@ mod no_leaves {
 
 #[test]
 fn no_leaves_keep_parse_error() {
-    error_is::<no_leaves::A, Text, ParseError<Span>>();
-    error_is::<no_leaves::B, Text, ParseError<Span>>();
+    error_is::<no_leaves::A, char, Span, ParseError<Span>>();
+    error_is::<no_leaves::B, char, Span, ParseError<Span>>();
 }
 
 // ── A cycle that cannot fail ─────────────────────────────────────────────────────────────────────
@@ -528,8 +526,8 @@ mod cannot_fail {
 
 #[test]
 fn a_cycle_of_infallible_leaves_cannot_fail() {
-    error_is::<cannot_fail::Holder<Span>, Text, std::convert::Infallible>();
-    error_is::<cannot_fail::Value<Span>, Text, std::convert::Infallible>();
+    error_is::<cannot_fail::Holder<Span>, char, Span, std::convert::Infallible>();
+    error_is::<cannot_fail::Value<Span>, char, Span, std::convert::Infallible>();
     // `Result<_, Infallible>`: `Ok` is the only pattern, so the binding needs no `else`.
     let Ok(holder) = cannot_fail::Holder::<Span>::parse("*");
     assert!(matches!(holder.value, cannot_fail::Value::Mark(Some(_))));
@@ -543,6 +541,7 @@ fn a_cycle_of_infallible_leaves_cannot_fail_on_tokens() {
     error_is::<
         cannot_fail::Holder<syan::source::proc_macro2::Span>,
         proc_macro2::TokenTree,
+        syan::source::proc_macro2::Span,
         std::convert::Infallible,
     >();
     let Ok(holder) =
@@ -572,7 +571,7 @@ mod joint_field {
 
 #[test]
 fn a_joint_field_makes_it_parse_error() {
-    error_is::<joint_field::Holder<Span>, Text, ParseError<Span>>();
+    error_is::<joint_field::Holder<Span>, char, Span, ParseError<Span>>();
     let holder: joint_field::Holder<Span> = Parse::parse("*").unwrap();
     assert!(matches!(holder.value, joint_field::Value::Mark(Some(_))));
 }
@@ -598,7 +597,7 @@ mod tuple_field {
 
 #[test]
 fn a_tuple_around_a_member_makes_it_parse_error() {
-    error_is::<tuple_field::Holder<Span>, Text, ParseError<Span>>();
+    error_is::<tuple_field::Holder<Span>, char, Span, ParseError<Span>>();
     let holder: tuple_field::Holder<Span> = Parse::parse("*,").unwrap();
     assert!(matches!(holder.pair.0, tuple_field::Value::Mark(Some(_))));
     assert!(holder.pair.1.is_some());

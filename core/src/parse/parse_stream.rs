@@ -1,6 +1,6 @@
 //! The [`ParseStream`] trait: the rewindable stream of atoms a parser reads from.
 
-use crate::span::{Span, Spanned};
+use crate::span::Span;
 
 /// The stream a parser reads from: pull atoms, look one ahead, and rewind.
 ///
@@ -8,11 +8,13 @@ use crate::span::{Span, Spanned};
 /// friends) rather than by a wrapper type, so [`dup`](Self::dup) hands its closure `&mut Self` and
 /// nesting transactions never grows the stream type.
 ///
-/// The trait is object-safe, so `&mut dyn ParseStream<Atom = A, Error = E>` is usable; the generic
-/// conveniences carry `where Self: Sized` to keep it that way.
+/// The trait is object-safe, so `&mut dyn ParseStream<Atom = A, Span = S, Error = E>` is usable;
+/// the generic conveniences carry `where Self: Sized` to keep it that way.
 pub trait ParseStream {
     /// The unit of input this stream serves.
     type Atom;
+    /// The position type, as [`span`](Self::span) reports it.
+    type Span: Span;
     /// What the underlying source reports when it fails; see [`get_error`](Self::get_error).
     type Error;
 
@@ -22,6 +24,9 @@ pub trait ParseStream {
     fn peek(&mut self) -> Option<&Self::Atom>;
     /// Hand an atom back; it is served before anything still unread.
     fn push(&mut self, _: Self::Atom);
+    /// Where the cursor is: the position of the next atom, or, at the end of the input, where the
+    /// input ended.
+    fn span(&mut self) -> Self::Span;
 
     /// Open a transaction; the returned token identifies it.
     ///
@@ -62,11 +67,11 @@ pub trait ParseStream {
     ) -> Result<(), crate::error::ParseError<S>>
     where
         Self: Sized,
-        Self::Atom: Spanned<Span = S>,
+        Self: ParseStream<Span = S>,
     {
-        let first_peek = self.peek().map(|a| a.span()).unwrap_or_default();
+        let first_peek = self.span();
         if self.skip_sep() == is_joint {
-            let last_peek = self.peek().map(|a| a.span()).unwrap_or_default();
+            let last_peek = self.span();
             let span = first_peek.migrate(last_peek);
             if is_joint {
                 Err(crate::error::ParseError::spacing(span, true))
@@ -113,6 +118,7 @@ where
     T: ParseStream,
 {
     type Atom = T::Atom;
+    type Span = T::Span;
     type Error = T::Error;
 
     fn next(&mut self) -> Option<Self::Atom> {
@@ -125,6 +131,10 @@ where
 
     fn push(&mut self, item: Self::Atom) {
         T::push(self, item)
+    }
+
+    fn span(&mut self) -> Self::Span {
+        T::span(self)
     }
 
     fn checkpoint_raw(&mut self) -> u64 {

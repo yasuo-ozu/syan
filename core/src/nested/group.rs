@@ -2,7 +2,7 @@ use crate::error::ParseError;
 use crate::nested::Joint;
 use crate::parse::parse_stream::ParseStream;
 use crate::parse::{Parse, Unparse};
-use crate::span::{SpanOf, Spanned, WithSpan};
+use crate::span::{Span, Spanned, WithSpan};
 use crate::symbol::chars as punct;
 use crate::symbol::Symbol;
 /// Parses `T` between an opening and a closing delimiter. Reach for the [`GroupParen`],
@@ -36,16 +36,18 @@ where
     }
 }
 
-impl<Atom, T, O, C> Parse<Atom> for Group<T, O, C>
+impl<Atom, Sp, T, O, C> Parse<Atom, Sp> for Group<T, O, C>
 where
-    Atom: Spanned,
-    O: Parse<Atom>,
-    T: Parse<Atom>,
-    C: Parse<Atom>,
+    Sp: Span,
+    O: Parse<Atom, Sp>,
+    T: Parse<Atom, Sp>,
+    C: Parse<Atom, Sp>,
 {
-    type Error = ParseError<SpanOf<Atom>>;
+    type Error = ParseError<Sp>;
 
-    fn parse_stream<S: ParseStream<Atom = Atom>>(stream: &mut S) -> Result<Self, Self::Error> {
+    fn parse_stream<S: ParseStream<Atom = Atom, Span = Sp>>(
+        stream: &mut S,
+    ) -> Result<Self, Self::Error> {
         let open = O::parse_stream(&mut *stream).map_err(Into::into)?;
         stream.skip_sep();
         let slot = T::parse_stream(&mut *stream).map_err(Into::into)?;
@@ -142,26 +144,26 @@ pub(crate) mod derive_traits {
     ///
     /// The content is a generic of the method, so a bound on this trait never names it, and a
     /// `#[recurse]` cycle can pass through a group. Do not lift `T` to the trait.
-    pub trait GroupedParse<Atom: Spanned>: Sized {
+    pub trait GroupedParse<Atom, Sp: Span>: Sized {
         /// Parse the delimiters of this group around a `T`, and give back the `T` and the group.
-        fn parse_holder<T, S>(stream: &mut S) -> Result<(T, Self), ParseError<SpanOf<Atom>>>
+        fn parse_holder<T, S>(stream: &mut S) -> Result<(T, Self), ParseError<Sp>>
         where
-            T: Parse<Atom>,
-            S: ParseStream<Atom = Atom>;
+            T: Parse<Atom, Sp>,
+            S: ParseStream<Atom = Atom, Span = Sp>;
     }
 
-    impl<Atom, O, C> GroupedParse<Atom> for Group<(), O, C>
+    impl<Atom, Sp, O, C> GroupedParse<Atom, Sp> for Group<(), O, C>
     where
-        Atom: Spanned,
-        O: Parse<Atom>,
-        C: Parse<Atom>,
+        Sp: Span,
+        O: Parse<Atom, Sp>,
+        C: Parse<Atom, Sp>,
     {
-        fn parse_holder<T, S>(stream: &mut S) -> Result<(T, Self), ParseError<SpanOf<Atom>>>
+        fn parse_holder<T, S>(stream: &mut S) -> Result<(T, Self), ParseError<Sp>>
         where
-            T: Parse<Atom>,
-            S: ParseStream<Atom = Atom>,
+            T: Parse<Atom, Sp>,
+            S: ParseStream<Atom = Atom, Span = Sp>,
         {
-            <Group<T, O, C> as Parse<Atom>>::parse_stream(stream)
+            <Group<T, O, C> as Parse<Atom, Sp>>::parse_stream(stream)
                 .map(|group| group.replace_slot(()))
         }
     }

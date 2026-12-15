@@ -2,15 +2,23 @@
 
 use syan::parse::{Parse, ParseStream};
 use syan::source::bytes::{Span, Stream};
+use syan::span::WithSpan;
 use syan::symbol::{chars, Symbol, Token};
+
+/// The next atom, with the position the stream reports for it.
+fn next_spanned(s: &mut Stream) -> WithSpan<u8, Span> {
+    let span = s.span();
+    let slot = s.next().unwrap();
+    WithSpan { slot, span }
+}
 
 #[test]
 fn serves_raw_bytes_with_positions() {
     let mut s = Stream::new(b"ab");
-    let a = s.next().unwrap();
+    let a = next_spanned(&mut s);
     assert_eq!(a.slot, b'a');
     assert_eq!((a.span.line, a.span.col, a.span.loc), (1, 1, 0));
-    let b = s.next().unwrap();
+    let b = next_spanned(&mut s);
     assert_eq!(b.slot, b'b');
     assert_eq!((b.span.line, b.span.col, b.span.loc), (1, 2, 1));
     assert!(s.next().is_none());
@@ -21,7 +29,7 @@ fn tracks_lines() {
     let mut s = Stream::new(b"a\nb");
     s.next();
     s.next();
-    let b = s.next().unwrap();
+    let b = next_spanned(&mut s);
     assert_eq!(b.slot, b'b');
     assert_eq!((b.span.line, b.span.col), (2, 1));
 }
@@ -30,8 +38,8 @@ fn tracks_lines() {
 #[test]
 fn passes_invalid_utf8_through_untouched() {
     let mut s = Stream::new(&[0xFF, 0xFE]);
-    assert_eq!(s.next().unwrap().slot, 0xFF);
-    assert_eq!(s.next().unwrap().slot, 0xFE);
+    assert_eq!(next_spanned(&mut s).slot, 0xFF);
+    assert_eq!(next_spanned(&mut s).slot, 0xFE);
 }
 
 #[test]
@@ -44,7 +52,7 @@ fn into_parse_stream_for_byte_slice() {
 fn skip_sep_consumes_ascii_whitespace() {
     let mut s = Stream::new(b"  \t\n x");
     assert!(s.skip_sep());
-    assert_eq!(s.next().unwrap().slot, b'x');
+    assert_eq!(next_spanned(&mut s).slot, b'x');
     assert!(!s.skip_sep());
 }
 
@@ -52,7 +60,7 @@ fn skip_sep_consumes_ascii_whitespace() {
 fn skip_sep_reports_nothing_when_adjacent() {
     let mut s = Stream::new(b"ab");
     assert!(!s.skip_sep());
-    assert_eq!(s.next().unwrap().slot, b'a');
+    assert_eq!(next_spanned(&mut s).slot, b'a');
 }
 
 #[derive(Parse)]
@@ -117,17 +125,22 @@ mod other_span {
     }
 
     impl ParseStream for Unspanned {
-        type Atom = WithSpan<u8, ()>;
+        type Atom = u8;
+        type Span = ();
         type Error = Infallible;
         fn next(&mut self) -> Option<Self::Atom> {
-            self.0.next()
+            self.0.next().map(|a| a.slot)
         }
         fn peek(&mut self) -> Option<&Self::Atom> {
-            self.0.peek()
+            self.0.peek().map(|a| &a.slot)
         }
         fn push(&mut self, atom: Self::Atom) {
-            self.0.push(atom)
+            self.0.push(WithSpan {
+                slot: atom,
+                span: (),
+            })
         }
+        fn span(&mut self) {}
         fn checkpoint_raw(&mut self) -> u64 {
             self.0.checkpoint()
         }

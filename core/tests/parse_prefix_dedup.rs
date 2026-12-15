@@ -7,6 +7,7 @@
 #![allow(dead_code)] // variants are matched, not field-read
 use std::sync::atomic::{AtomicUsize, Ordering};
 use syan::parse::Parse;
+use syan::source::proc_macro2::Span;
 use syan_literal::{Bool, Integer};
 use template_quote::quote;
 
@@ -15,9 +16,9 @@ static PREFIX_PARSES: AtomicUsize = AtomicUsize::new(0);
 // A parse-counting stand-in for a shared first field, so we can SEE how many times it is parsed.
 #[derive(Debug)]
 struct Counted(Integer);
-impl Parse<proc_macro2::TokenTree> for Counted {
+impl Parse<proc_macro2::TokenTree, Span> for Counted {
     type Error = syan::error::ParseError<syan::source::proc_macro2::Span>;
-    fn parse_stream<__S: syan::parse::ParseStream<Atom = proc_macro2::TokenTree>>(
+    fn parse_stream<__S: syan::parse::ParseStream<Atom = proc_macro2::TokenTree, Span = Span>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         PREFIX_PARSES.fetch_add(1, Ordering::SeqCst);

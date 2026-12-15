@@ -1,7 +1,7 @@
 use crate::error::ParseError;
 use crate::parse::unparse::Emitter;
 use crate::parse::{Parse, ParseStream, Unparse};
-use crate::span::{SpanOf, Spanned};
+use crate::span::Span;
 
 /// Matches only where the input has run out.
 ///
@@ -15,14 +15,16 @@ use crate::span::{SpanOf, Spanned};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Eof;
 
-impl<Atom: Spanned> Parse<Atom> for Eof {
-    type Error = ParseError<SpanOf<Atom>>;
+impl<Atom, S: Span> Parse<Atom, S> for Eof {
+    type Error = ParseError<S>;
 
-    fn parse_stream<__S: ParseStream<Atom = Atom>>(stream: &mut __S) -> Result<Self, Self::Error> {
+    fn parse_stream<__S: ParseStream<Atom = Atom, Span = S>>(
+        stream: &mut __S,
+    ) -> Result<Self, Self::Error> {
         stream.skip_sep();
         match stream.peek() {
             None => Ok(Eof),
-            Some(atom) => Err(ParseError::expected(atom.span(), "end of input")),
+            Some(_) => Err(ParseError::expected(stream.span(), "end of input")),
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Parsing straight from a byte slice, one [`u8`] per atom.
 //!
-//! The atom type is [`WithSpan<u8, Span>`](WithSpan). Bytes are served as they are, with no UTF-8
+//! The atom type is plain `u8`. Bytes are served as they are, with no UTF-8
 //! decoding, so binary input and malformed text both survive the trip. Reach for
 //! [`string`](super::string) instead when the input is text and you want `char`s.
 
@@ -57,22 +57,66 @@ impl<'a> Stream<'a> {
             loc: 0,
         }))
     }
+
+    /// The position of the cursor.
+    fn front(&mut self) -> Span {
+        if let Some(next) = self.0.peek() {
+            return next.span.clone();
+        }
+        // `peek` found nothing, so the iterator has run out and its position is the end.
+        let end = self.0.get_ref();
+        Span {
+            line: end.line,
+            col: end.col,
+            loc: end.loc,
+        }
+    }
+}
+
+/// The position of the byte just before the one at `span`; `None` at the start of the slice.
+fn step_back(src: &[u8], span: &Span) -> Option<Span> {
+    let at = span.loc.checked_sub(1)?;
+    Some(if src[at] == b'\n' {
+        // The newline ends the line before, so its column is that line's length plus one.
+        let line_start = src[..at]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |i| i + 1);
+        Span {
+            line: span.line - 1,
+            col: at - line_start + 1,
+            loc: at,
+        }
+    } else {
+        Span {
+            line: span.line,
+            col: span.col - 1,
+            loc: at,
+        }
+    })
 }
 
 impl ParseStream for Stream<'_> {
-    type Atom = WithSpan<u8, Span>;
+    type Atom = u8;
+    type Span = Span;
     type Error = Infallible;
 
     fn next(&mut self) -> Option<Self::Atom> {
-        self.0.next()
+        self.0.next().map(|a| a.slot)
     }
 
     fn peek(&mut self) -> Option<&Self::Atom> {
-        self.0.peek()
+        self.0.peek().map(|a| &a.slot)
     }
 
     fn push(&mut self, atom: Self::Atom) {
-        self.0.push(atom)
+        let front = self.front();
+        let span = step_back(self.0.get_ref().src, &front).unwrap_or(front);
+        self.0.push(WithSpan { slot: atom, span })
+    }
+
+    fn span(&mut self) -> Self::Span {
+        self.front()
     }
 
     fn checkpoint_raw(&mut self) -> u64 {
@@ -104,7 +148,8 @@ impl ParseStream for Stream<'_> {
 }
 
 impl<'a> IntoParseStream for &'a [u8] {
-    type Atom = WithSpan<u8, Span>;
+    type Atom = u8;
+    type Span = Span;
     type Output = Stream<'a>;
 
     fn into_parse_stream(self) -> Self::Output {
@@ -116,22 +161,24 @@ macro_rules! impl_parse_for_byte {
     ($($name:ident),* $(,)?) => {
         $(
             // Generic over the span, so any `u8` stream can use these -- not just [`Stream`].
-            impl<Sp: crate::span::Span> Parse<WithSpan<u8, Sp>> for crate::symbol::chars::$name {
+            impl<Sp: crate::span::Span> Parse<u8, Sp> for crate::symbol::chars::$name {
                 type Error = ParseError<Sp>;
 
-                fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = WithSpan<u8, Sp>>>(
+                fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = u8, Span = Sp>>(
                     stream: &mut __S,
                 ) -> Result<Self, Self::Error> {
                     // Every symbol in the table is ASCII, so it is exactly one byte.
                     let want = crate::symbol::chars::$name.to_string().chars().next().unwrap() as u32;
-                    match stream.next() {
-                        Some(WithSpan { slot: b, .. }) if u32::from(b) == want => Ok(Default::default()),
-                        Some(atom) => {
-                            let span = atom.span.clone();
-                            stream.push(atom);
+                    match stream.peek().copied() {
+                        Some(b) if u32::from(b) == want => {
+                            stream.next();
+                            Ok(Default::default())
+                        }
+                        Some(_) => {
+                            let span = stream.span();
                             Err(ParseError::expected(span, concat!("the byte `", stringify!($name), "`")))
                         }
-                        None => Err(ParseError::eof(Sp::default())),
+                        None => Err(ParseError::eof(stream.span())),
                     }
                 }
             }

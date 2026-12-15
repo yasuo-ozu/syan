@@ -1,7 +1,7 @@
 use super::Parse;
 use crate::error::ParseError;
 use crate::parse::unparse::{Emitter, Unparse};
-use crate::span::Spanned;
+use crate::span::Span;
 
 // A tuple of two or more parses its elements in order and fails with the universal error, each
 // element's own error lifted by the `Into` that `Parse::Error` already guarantees. It used to fold
@@ -18,16 +18,16 @@ macro_rules! __syan_tuple_impl_one {
     (($($A:ident),+), ($($a:ident),+)) => {
         impl<
             $($A,)+
-            __SyanMacroAtom: Spanned,
-        > crate::parse::parse::Parse<__SyanMacroAtom> for ( $($A),+ )
+            __SyanMacroAtom, __SyanMacroSpan: Span,
+        > crate::parse::parse::Parse<__SyanMacroAtom, __SyanMacroSpan> for ( $($A),+ )
         where
-            $( $A: crate::parse::parse::Parse<__SyanMacroAtom>, )+
+            $( $A: crate::parse::parse::Parse<__SyanMacroAtom, __SyanMacroSpan>, )+
         {
-            type Error = ParseError<crate::span::SpanOf<__SyanMacroAtom>>;
-            fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = __SyanMacroAtom>>(__syan_stream: &mut __S) -> ::core::result::Result<Self, Self::Error> {
+            type Error = ParseError<__SyanMacroSpan>;
+            fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = __SyanMacroAtom, Span = __SyanMacroSpan>>(__syan_stream: &mut __S) -> ::core::result::Result<Self, Self::Error> {
                 $(
                     let $a = ::core::result::Result::map_err(
-                        <$A as crate::parse::parse::Parse<__SyanMacroAtom>>::parse_stream(&mut *__syan_stream),
+                        <$A as crate::parse::parse::Parse<__SyanMacroAtom, __SyanMacroSpan>>::parse_stream(&mut *__syan_stream),
                         ::core::convert::Into::into,
                     )?;
                 )+
@@ -63,9 +63,9 @@ impl_for_tup!(
     [A0 A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11 A12 A13]
 );
 
-impl<Atom: crate::span::Spanned> Parse<Atom> for () {
+impl<Atom, S: Span> Parse<Atom, S> for () {
     type Error = core::convert::Infallible;
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
+    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(
         _: &mut __S,
     ) -> Result<Self, Self::Error> {
         Ok(())
@@ -78,12 +78,12 @@ impl<Atom> Unparse<Atom> for () {
     }
 }
 
-impl<T, Atom: crate::span::Spanned> Parse<Atom> for (T,)
+impl<T, Atom, S: Span> Parse<Atom, S> for (T,)
 where
-    T: Parse<Atom>,
+    T: Parse<Atom, S>,
 {
     type Error = T::Error;
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
+    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         Ok((T::parse_stream(&mut *stream)?,))
