@@ -207,8 +207,9 @@ mod unparse_spanned {
     }
 }
 
-// Group-ful `#[recurse]` cycles: the group is entered via `GroupShape`/`GroupUnparse`, whose content
-// type is a METHOD generic, so the obligation is projection-free and the cycle breaks normally.
+// Group-ful `#[recurse]` cycles: the group is entered via `GroupedParse`/`GroupedUnparse`, whose
+// content type is a generic of their methods, never of the trait, so the holder's bound names no
+// content and the cycle breaks normally.
 mod group_ful {
     use syan::parse::{recurse, Parse, Unparse};
     use template_quote::quote;

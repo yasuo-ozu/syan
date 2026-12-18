@@ -514,3 +514,104 @@ mod recurse_propagate_non_path {
         }
     }
 }
+
+/// `group` says the field is a group, once; a second `group` in the same list is an error at that
+/// item.
+/// (The span check cannot tell the two `group`s apart; the error is at the second.)
+#[subcrate(
+    ::syan,
+    ::syan_literal,
+    should_error = "`group` appears twice in this `#[propagate(..)]`",
+    should_spanned = "group",
+    error_count = 1
+)]
+mod recurse_propagate_group_twice {
+    #[syan::parse::recurse]
+    mod tree {
+        use syan::nested::group::GroupParen;
+        use syan::span::WithSpan;
+        use syan_literal::Integer;
+
+        #[derive(syan::parse::Parse)]
+        pub struct List<S> {
+            #[propagate(group, 0, group)]
+            pub items: GroupParen<Vec<Item<S>>, S>,
+        }
+
+        #[derive(syan::parse::Parse)]
+        pub enum Item<S> {
+            Num(WithSpan<Integer, S>),
+            List(Box<List<S>>),
+        }
+    }
+}
+
+/// `group` pins the group's slot to the field type's first type argument, its content. A field type
+/// with no type argument has no content, so it is not a group; the error says what is expected.
+#[subcrate(
+    ::syan,
+    ::syan_literal,
+    should_error = "`#[propagate(group)]` needs a field type whose first type argument is the group's content",
+    should_error = "like `Group<T, O, C>` or `GroupParen<T, S>`; `Integer` has none",
+    should_spanned = "group",
+    error_count = 1
+)]
+mod recurse_propagate_group_no_content {
+    #[syan::parse::recurse]
+    mod tree {
+        use syan::span::WithSpan;
+        use syan_literal::Integer;
+
+        #[derive(syan::parse::Parse)]
+        pub struct List<S> {
+            #[propagate(group)]
+            pub head: Integer,
+            pub items: Vec<Item<S>>,
+        }
+
+        #[derive(syan::parse::Parse)]
+        pub enum Item<S> {
+            Num(WithSpan<Integer, S>),
+            List(Box<List<S>>),
+        }
+    }
+}
+
+/// KNOWN LIMITATION (structural engine): a `#[propagate(group)]` field whose content names a cycle
+/// member fails to expand under `#[recurse(structural)]` when the span parameter is bounded inline
+/// only. The field's empty group, `<GroupAngle<Vec<Item<S>>, S> as Grouped>::With<()>`, is bounded
+/// on `GroupedParse`, so its bounds name `Item<S>`. decycle's structural engine copies the
+/// where-clause bounds onto a helper trait of its own, with that trait's parameters bare, and drops
+/// the inline bounds. There `Item<S>` needs `S: Span`, and nothing says so.
+///
+/// Not affected: the ranked engine, a `#[group(..)]` holder (whose bounds name `GroupAngle<(), S>`
+/// only), and a group whose content is a leaf. `GroupBracket` fails the same way. Writing the bound
+/// in a where-clause as well works round it (`group_angle.rs`).
+#[subcrate(
+    ::syan,
+    ::syan_literal,
+    should_error = "E0277",
+    should_error = "the trait bound `S: syan::span::Span` is not satisfied",
+    should_error = "required by a bound in `m::Item`"
+)]
+mod recurse_structural_propagate_group_inline_bound {
+    #[syan::parse::recurse(structural)]
+    mod m {
+        use syan::nested::group::GroupAngle;
+        use syan::parse::Parse;
+        use syan::span::WithSpan;
+        use syan_literal::Integer;
+
+        #[derive(Parse)]
+        pub struct List<S: syan::span::Span> {
+            #[propagate(group)]
+            pub items: GroupAngle<Vec<Item<S>>, S>,
+        }
+
+        #[derive(Parse)]
+        pub enum Item<S: syan::span::Span> {
+            Num(WithSpan<Integer, S>),
+            List(List<S>),
+        }
+    }
+}

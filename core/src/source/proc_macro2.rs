@@ -3,10 +3,12 @@
 //! Reach for this when writing a procedural macro: spans are proc-macro2's own, so diagnostics
 //! point back at the caller's source.
 
+use crate::_imp::group::{GroupedParse, GroupedUnparse};
 use crate::error::ParseError;
-use crate::nested::group::{Group, GroupBrace, GroupBracket, GroupParen, GroupShape};
+use crate::nested::group::{Group, GroupBrace, GroupBracket, GroupParen};
 use crate::parse::{unparse::Emitter, Parse, ParseStream, Tape, Unparse};
 use crate::span::WithSpan;
+use crate::symbol::chars as punct;
 use crate::symbol::Symbol;
 
 /// Wrapper around proc_macro2::Span that implements syan's Span trait
@@ -224,26 +226,21 @@ impl<T: Default + core::fmt::Display> Unparse<proc_macro2::TokenTree> for Symbol
 macro_rules! impl_for_group {
     ($($t0:ident $(:: $t:ident)*, $delim:path),* $(,)?) => {
         $(
-            // The `GroupShape` form, used by `#[derive(Parse)]` for a `#[group]` field: same
-            // single-`TokenTree::Group` consumption, but the content type is a METHOD generic, so
-            // the resulting obligation never mentions it.
-            impl GroupShape<proc_macro2::TokenTree> for $t0 $(::$t)*<(), Span> {
-                fn parse_group<Slot, __S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
+            impl<T: Parse<proc_macro2::TokenTree>> Parse<proc_macro2::TokenTree> for $t0 $(::$t)*<T, Span> {
+                type Error = ParseError<Span>;
+
+                fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
                     stream: &mut __S,
-                ) -> Result<(Slot, Self), ParseError<Span>>
-                where
-                    Slot: Parse<proc_macro2::TokenTree>,
-                    Slot::Error: Into<ParseError<Span>>,
-                {
+                ) -> Result<Self, Self::Error> {
                     match stream.next() {
                         Some(proc_macro2::TokenTree::Group(group)) if group.delimiter() == $delim => {
                             let mut inner_stream = Stream::new(group.stream());
-                            let slot = Slot::parse_stream(&mut inner_stream).map_err(Into::into)?;
-                            Ok((slot, Group {
+                            let slot = T::parse_stream(&mut inner_stream).map_err(Into::into)?;
+                            Ok(Group {
                                 open: WithSpan { span: group.span_open().into(), slot: Default::default() },
-                                slot: (),
+                                slot,
                                 close: WithSpan { span: group.span_close().into(), slot: Default::default() },
-                            }))
+                            })
                         }
                         Some(token) => {
                             let __span = crate::span::Spanned::span(&token);
@@ -255,37 +252,14 @@ macro_rules! impl_for_group {
                 }
             }
 
-            impl<T> Parse<proc_macro2::TokenTree> for $t0 $(::$t)*<T, Span>
-            where
-                T: Parse<proc_macro2::TokenTree>,
-                T::Error: Into<ParseError<Span>>,
-            {
-                type Error = ParseError<Span>;
-
-                fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(stream: &mut __S) -> Result<Self, Self::Error> {
-                    match stream.next() {
-                        Some(proc_macro2::TokenTree::Group(group)) if group.delimiter() == $delim => {
-                            let mut inner_stream = Stream::new(group.stream());
-                            let slot = T::parse_stream(&mut inner_stream).map_err(Into::into)?;
-                            return Ok(Group {
-                                open: WithSpan {
-                                    span: group.span_open().into(),
-                                    slot: Default::default(),
-                                },
-                                slot,
-                                close: WithSpan {
-                                    span: group.span_close().into(),
-                                    slot: Default::default(),
-                                },
-                            });
-                        }
-                        Some(token) => {
-                            let __span = crate::span::Spanned::span(&token);
-                            stream.push(token);
-                            Err(ParseError::group(__span))
-                        }
-                        None => Err(ParseError::eof(Span::default())),
-                    }
+            impl GroupedParse<proc_macro2::TokenTree> for $t0 $(::$t)*<(), Span> {
+                fn parse_holder<T, __S>(stream: &mut __S) -> Result<(T, Self), ParseError<Span>>
+                where
+                    T: Parse<proc_macro2::TokenTree>,
+                    __S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>,
+                {
+                    <$t0 $(::$t)*<T, Span> as Parse<proc_macro2::TokenTree>>::parse_stream(stream)
+                        .map(|group| crate::nested::group::Grouped::replace_slot(group, ()))
                 }
             }
         )*
@@ -297,3 +271,72 @@ impl_for_group! {
     GroupBrace, proc_macro2::Delimiter::Brace,
     GroupBracket, proc_macro2::Delimiter::Bracket,
 }
+
+macro_rules! impl_group_unparse_tt {
+    ($open:ident, $close:ident, $delim:ident) => {
+        impl<T, S> Unparse<proc_macro2::TokenTree>
+            for Group<T, WithSpan<punct::$open, S>, WithSpan<punct::$close, S>>
+        where
+            T: Unparse<proc_macro2::TokenTree>,
+        {
+            fn unparse<E: crate::parse::unparse::Emitter<proc_macro2::TokenTree>>(
+                &self,
+                sink: &mut E,
+            ) -> Result<(), E::Error> {
+                emit_tt_group(&self.slot, proc_macro2::Delimiter::$delim, sink)
+            }
+        }
+
+        impl<'a, T, S> Unparse<proc_macro2::TokenTree>
+            for Group<T, &'a WithSpan<punct::$open, S>, &'a WithSpan<punct::$close, S>>
+        where
+            T: Unparse<proc_macro2::TokenTree>,
+        {
+            fn unparse<E: crate::parse::unparse::Emitter<proc_macro2::TokenTree>>(
+                &self,
+                sink: &mut E,
+            ) -> Result<(), E::Error> {
+                emit_tt_group(&self.slot, proc_macro2::Delimiter::$delim, sink)
+            }
+        }
+
+        impl<U, S> GroupedUnparse<proc_macro2::TokenTree>
+            for Group<U, WithSpan<punct::$open, S>, WithSpan<punct::$close, S>>
+        {
+            fn unparse_with<T, E>(&self, slot: &T, sink: &mut E) -> Result<(), E::Error>
+            where
+                T: Unparse<proc_macro2::TokenTree>,
+                E: crate::parse::unparse::Emitter<proc_macro2::TokenTree>,
+            {
+                Group {
+                    open: &self.open,
+                    slot,
+                    close: &self.close,
+                }
+                .unparse(sink)
+            }
+        }
+    };
+}
+
+/// Emit `slot` into a sub-stream and write it as one delimited `TokenTree::Group`.
+fn emit_tt_group<T, E>(
+    slot: &T,
+    delim: proc_macro2::Delimiter,
+    sink: &mut E,
+) -> Result<(), E::Error>
+where
+    T: Unparse<proc_macro2::TokenTree>,
+    E: crate::parse::unparse::Emitter<proc_macro2::TokenTree>,
+{
+    let mut inner = Vec::<proc_macro2::TokenTree>::new();
+    // The sub-emitter (`&mut Vec`) is `Infallible`, so this never errors.
+    slot.unparse(&mut (&mut inner)).unwrap();
+    let stream: proc_macro2::TokenStream = inner.into_iter().collect();
+    sink.write_one(proc_macro2::TokenTree::Group(proc_macro2::Group::new(
+        delim, stream,
+    )))
+}
+impl_group_unparse_tt!(OpenParen, CloseParen, Parenthesis);
+impl_group_unparse_tt!(OpenBrace, CloseBrace, Brace);
+impl_group_unparse_tt!(OpenBracket, CloseBracket, Bracket);

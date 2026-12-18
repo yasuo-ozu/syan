@@ -34,4 +34,11 @@ mod visit_impls;
 pub mod _imp {
     pub use crate::parse::{Parse, Unparse};
     pub use syan_macro;
+
+    #[doc(hidden)]
+    pub mod group {
+        pub use crate::nested::group::derive_traits::{
+            GroupedParse, GroupedSpanned, GroupedUnparse,
+        };
+    }
 }

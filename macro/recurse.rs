@@ -120,7 +120,7 @@ fn check_propagate(items: &[Item]) {
             _ => continue,
         };
         for field in fields {
-            crate::attribute::propagated(field, &field.ty);
+            let _ = crate::attribute::propagated(field, &field.ty);
         }
     }
 }
@@ -253,9 +253,13 @@ impl Expansion {
     ///
     /// A `#[group]` **substruct** of a cycle member joins the cycle set here: the member reaches its
     /// recursive children through it, so the member's `Substruct: Parse<Atom>` bound is a genuine
-    /// cyclic bound with a bare, module-local head — exactly what decycle can rank. (The group wrapper
-    /// bound `FieldTy: GroupShape<Atom>` mentions no content type and never names a routed trait, so
-    /// decycle ignores it entirely.)
+    /// cyclic bound with a bare, module-local head — exactly what decycle can rank. (The holder's
+    /// bounds, `FieldTy: GroupedParse<Atom>` and `FieldTy: GroupedUnparse<Atom>`, mention no content
+    /// type and never name a routed trait, so decycle ignores them entirely. A
+    /// `#[propagate(group)]` field's bounds, `<FieldTy as Grouped>::With<()>: GroupedParse<Atom>`
+    /// and `FieldTy: GroupedUnparse<Atom>`, may name a member inside the field type, but still no
+    /// routed trait, and proving them never asks anything of the content. The content's own bound
+    /// is written beside them by the derive, so the edge decycle ranks is stated by hand.)
     fn select_cycle_members(&mut self, cycles: &VecGraph<Ident, EdgeKind>) {
         use decycle::safegraph::graph::Graph;
 
@@ -288,9 +292,10 @@ impl Expansion {
     /// and do not mention, a cycle member: plain field types and the parts a `#[propagate(..)]`
     /// lists alike, read off the impls as first expanded, plus the type of a `#[propagate]`d field
     /// that names no member (it is parsed, but its bound went to its parts). A `#[group]` holder is
-    /// bounded on `GroupShape`, not `Parse`, so it is none. They are deduplicated by spelling and
-    /// pooled over the whole strongly connected component, so that every member shares one error
-    /// type: a member's body sees the other members' errors, inside wrappers like
+    /// bounded on `GroupedParse`, not `Parse`, so it is none, and neither is a `#[propagate(group)]`
+    /// field, which is parsed through `GroupedParse` too. They are deduplicated by
+    /// spelling and pooled over the whole strongly connected component, so that every member
+    /// shares one error type: a member's body sees the other members' errors, inside wrappers like
     /// `Punctuated<Leaf, Other>`, and a premise naming another member's error would be a cycle.
     /// Order: members as declared, each member's own fields in order, then its `#[group]` contents.
     ///
@@ -344,11 +349,11 @@ impl Expansion {
             let mut propagated_fields: Vec<&syn::Type> = Vec::new();
             for field in &fields {
                 if let Some(propagation) = crate::attribute::propagated(field, &field.ty) {
-                    for ty in propagation {
+                    for ty in propagation.tys() {
                         propagated.insert(quote!(#ty).to_string());
                     }
                     let ty = &field.ty;
-                    if !mentions_any(&quote!(#ty), &members) {
+                    if propagation.content.is_none() && !mentions_any(&quote!(#ty), &members) {
                         propagated_fields.push(ty);
                     }
                 }
@@ -397,8 +402,13 @@ impl Expansion {
                 if has("default") {
                     continue;
                 }
-                // `validate_spacing`, and the `GroupShape` holder a `#[group]` field is parsed in.
-                if has("joint") || has("alone") || has("group") {
+                // `validate_spacing`, and `GroupedParse::parse_holder`, which a `#[group]` field or
+                // a `#[propagate(group)]` one is parsed with, and whose error is a `ParseError`.
+                let through_group = || {
+                    crate::attribute::propagated(field, &field.ty)
+                        .is_some_and(|propagation| propagation.content.is_some())
+                };
+                if has("joint") || has("alone") || has("group") || through_group() {
                     errors.parse_error = true;
                 }
                 match field_error(&field.ty, &members) {
