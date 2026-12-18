@@ -404,42 +404,82 @@ pub(crate) trait Adt {
                     if spacing.is_some() {
                         abort!(&field, "Cannot specify #[joint] or #[alonw] to field {}", quote!(#{&field.ident}));
                     }
-                    // The group is entered through `GroupShape::parse_group`, whose content type is a
-                    // METHOD generic. The two obligations that result are `FieldTy: GroupShape<Atom>`
-                    // (says nothing about the content, so it is never a recursion edge) and
-                    // `Substruct: Parse<Atom>` (a bare head). The older `EmptyGroup::Fill` form bounded
-                    // a projection naming the substruct, which could be neither reduced nor
-                    // cycle-broken — see `nested::group::GroupShape`.
+                    // `GroupedParse::parse_holder` parses the holder's delimiters around the
+                    // substruct, and gives back the substruct and the holder. The content type is
+                    // a generic of the method, so the bounds are `FieldTy: GroupedParse<Atom>`,
+                    // which says nothing about the content and so is never a recursion edge, and
+                    // `Substruct: Parse<Atom>`, the edge, with a bare head.
                     let substruct_ident = &substruct.ident;
                     let slot_ty: Type = parse_quote!(#substruct_ident #ty_generics);
-                    let group_shape: Path = parse_quote!(#syan::nested::group::GroupShape<#tp_atom>);
+                    let grouped_parse: Path =
+                        parse_quote!(#syan::_imp::group::GroupedParse<#tp_atom>);
                     ret.extend(quote!(
-                        let (#{ &substruct.ident } {
-                            #(for subfield in subfields) { #{&subfield.ident.as_ref().unwrap()}, }
-                            #field_phantom: _
-                        }, #field_ident) = ::core::result::Result::map_err(
-                            <#field_ty as #group_shape>::parse_group::<#slot_ty, _>(&mut *#v_stream),
+                        let (__syan_slot, #field_ident) = ::core::result::Result::map_err(
+                            <#field_ty as #grouped_parse>::parse_holder::<#slot_ty, _>(
+                                &mut *#v_stream,
+                            ),
                             #lift_own,
                         )?;
+                        let #{ &substruct.ident } {
+                            #(for subfield in subfields) { #{&subfield.ident.as_ref().unwrap()}, }
+                            #field_phantom: _
+                        } = __syan_slot;
                     ));
 
                     substructs.push(substruct);
-                    where_predicates.push(parse_quote!(#field_ty: #group_shape));
+                    where_predicates.push(parse_quote!(#field_ty: #grouped_parse));
                     where_predicates.push(parse_bound(&slot_ty));
                 } else {
                     // Mirror of the `Unparse` side: only a field that really is parsed gets the
-                    // bound. A `#[group(..)]` holder is built by `GroupShape::parse_group`, covered
-                    // by the two predicates pushed above. `Group` does have a generic `Parse` impl,
-                    // so the spurious bound was satisfiable for syan's own holders — but not for a
-                    // consumer-defined one, which need only implement `GroupShape`/`GroupUnparse`.
+                    // bound. A `#[group(..)]` holder is parsed through `GroupedParse`, covered by
+                    // the predicates pushed above. `Group` does have a generic `Parse` impl, so the
+                    // spurious bound was satisfiable for syan's own holders — but not for a
+                    // consumer-defined one, which need only implement `Grouped`.
                     // `#[propagate]` moves the bound onto the types it lists (see `propagate.rs`).
-                    let bound_tys =
-                        propagated(field, field_ty).unwrap_or_else(|| vec![field_ty.clone()]);
-                    for bound_ty in bound_tys {
-                        where_predicates.push(parse_bound(&bound_ty));
+                    //
+                    // `#[propagate(group)]`: the field is parsed through `GroupedParse`, like a
+                    // `#[group]` holder, by its empty group, `<FieldTy as Grouped>::With<()>`. The
+                    // content is put back in with `Grouped::replace_slot`, which gives the field
+                    // type itself. The bound names the field type only inside the projection, and
+                    // asks nothing of the content. `Group<T, O, C>: Parse` itself would need `O`
+                    // and `C` bounded on their own, which an alias does not spell.
+                    let mut through_group = None;
+                    match propagated(field, field_ty) {
+                        None => where_predicates.push(parse_bound(field_ty)),
+                        Some(propagation) => {
+                            for bound_ty in propagation.tys() {
+                                where_predicates.push(parse_bound(&bound_ty));
+                            }
+                            if let Some(content) = &propagation.content {
+                                let grouped: Path = parse_quote!(#syan::nested::group::Grouped);
+                                let grouped_parse: Path =
+                                    parse_quote!(#syan::_imp::group::GroupedParse<#tp_atom>);
+                                let empty: Type =
+                                    parse_quote!(<#field_ty as #grouped>::With<()>);
+                                where_predicates.push(parse_quote!(#empty: #grouped_parse));
+                                through_group = Some(quote!(
+                                    let (__syan_slot, __syan_empty) = ::core::result::Result::map_err(
+                                        <#empty as #grouped_parse>::parse_holder::<#content, _>(
+                                            &mut *#v_stream,
+                                        ),
+                                        #lift_own,
+                                    )?;
+                                    let ((), #field_ident) =
+                                        #grouped::replace_slot(__syan_empty, __syan_slot);
+                                ));
+                            }
+                        }
                     }
                     let to_parse_ty = field.ty.clone();
-                    let lift = lift_field(&to_parse_ty);
+                    let parse_field = through_group.unwrap_or_else(|| {
+                        let lift = lift_field(&to_parse_ty);
+                        quote!(
+                            let #field_ident = ::core::result::Result::map_err(
+                                <#to_parse_ty as #trait_fullpath>::parse_stream(&mut *#v_stream),
+                                #lift,
+                            )?;
+                        )
+                    });
                     ret.extend(quote!(
                         #(if let Some(spacing) = spacing) {
                             let #field_ident = ::core::result::Result::map_err(
@@ -453,10 +493,7 @@ pub(crate) trait Adt {
                         #(if spacing.is_none()) {
                             let _ = #syan::parse::parse_stream::ParseStream::skip_sep(&mut *#v_stream);
                         }
-                        let #field_ident = ::core::result::Result::map_err(
-                            <#to_parse_ty as #trait_fullpath>::parse_stream(&mut *#v_stream),
-                            #lift,
-                        )?;
+                        #parse_field
                     ));
                 }
             }
@@ -529,11 +566,13 @@ pub(crate) trait Adt {
                     nonce,
                     true,
                 ) {
-                    // Mirror of the `Parse` side: emit through `GroupUnparse::unparse_group`, whose
-                    // content type is a METHOD generic. `FieldTy: GroupUnparse<Atom>` mentions no
-                    // content type (never a recursion edge) and the substruct bound has a bare head.
-                    // Both the holder `Clone` and the `Fill` HRTB projection are gone — the holder and
-                    // the content are passed by reference.
+                    // Mirror of the `Parse` side: `GroupedUnparse::unparse_with` writes the
+                    // holder's delimiters around the content substruct. In syan's impls that is
+                    // `Group<&Substruct, &O, &C>`, written by the group's own impls. The content
+                    // type is a generic of the method, so `FieldTy: GroupedUnparse<Atom>` mentions
+                    // none (never a recursion edge) and the substruct bound has a bare head.
+                    // Nothing is cloned: the holder's delimiters are borrowed and the substruct
+                    // borrows the fields.
                     let mut sub_ty_generics = generics.clone();
                     sub_ty_generics
                         .params
@@ -542,37 +581,67 @@ pub(crate) trait Adt {
                         #{&substruct.ident}
                         #{sub_ty_generics.split_for_impl().1}
                     };
-                    let group_unparse: Path =
-                        parse_quote!(#syan::nested::group::GroupUnparse<#tp_atom>);
+                    let grouped_unparse: Path =
+                        parse_quote!(#syan::_imp::group::GroupedUnparse<#tp_atom>);
+                    // Only a `#[group]` substruct's own reference can wrap a holder.
+                    let holder_ty = peel_refs(field_ty);
                     ret.extend(quote! {
                         let __syan_slot = #{&substruct.ident} {
                             #(for subfield in &subfields) { #{&subfield.ident}, }
                             #field_phantom: ::core::marker::PhantomData
                         };
-                        <#field_ty as #group_unparse>::unparse_group(
-                            #field_ident, &__syan_slot, #v_sink
+                        <#holder_ty as #grouped_unparse>::unparse_with(
+                            #field_ident,
+                            &__syan_slot,
+                            #v_sink,
                         )?;
                     });
 
-                    where_predicates.push(parse_quote!(#field_ty: #group_unparse));
+                    where_predicates.push(parse_quote!(#holder_ty: #grouped_unparse));
                     where_predicates
                         .push(parse_quote!(for<'syan_substruct_ref> #slot_ty: #trait_fullpath));
                     substructs.push(substruct);
                 } else {
                     // Only a field that really is unparsed gets the bound. A `#[group(..)]` holder
-                    // leaves through `GroupUnparse::unparse_group`, covered by the two predicates
-                    // pushed above; the extra `FieldTy: Unparse<Atom>` is not merely redundant but
-                    // unsatisfiable at any atom for a holder like `Group<(), LParenTok, RParenTok>`,
-                    // which has no generic `Unparse` impl.
-                    let bound_tys = propagated(field, field_ty)
-                        .unwrap_or_else(|| vec![peel_refs(field_ty).clone()]);
-                    for bound_ty in bound_tys {
-                        where_predicates.push(parse_quote! {
-                            #bound_ty: #trait_fullpath
-                        });
+                    // leaves through `GroupedUnparse`, covered by the two predicates pushed above;
+                    // the extra `FieldTy: Unparse<Atom>` is not merely redundant but unsatisfiable
+                    // at any atom for a holder like `Group<(), LParenTok, RParenTok>`, which has no
+                    // generic `Unparse` impl.
+                    let mut written_through = None;
+                    match propagated(field, field_ty) {
+                        None => {
+                            let bound_ty = peel_refs(field_ty);
+                            where_predicates.push(parse_quote!(#bound_ty: #trait_fullpath));
+                        }
+                        Some(propagation) => {
+                            for bound_ty in propagation.tys() {
+                                where_predicates.push(parse_quote!(#bound_ty: #trait_fullpath));
+                            }
+                            // `group`: the field's content, `Grouped::slot`, is written between
+                            // the field's own delimiters through `GroupedUnparse`, not through
+                            // `Group<T, O, C>: Unparse`, whose impls need the content and both
+                            // delimiters bounded on their own. `GroupedUnparse` is not a trait the
+                            // cycle goes through and asks nothing of the content, so the bound
+                            // stays as written, and the content is covered by the bounds above.
+                            if propagation.content.is_some() {
+                                let grouped: Path = parse_quote!(#syan::nested::group::Grouped);
+                                let grouped_unparse: Path =
+                                    parse_quote!(#syan::_imp::group::GroupedUnparse<#tp_atom>);
+                                // Only a `#[group]` substruct's own reference can wrap a group.
+                                let group_ty = peel_refs(field_ty);
+                                where_predicates.push(parse_quote!(#group_ty: #grouped_unparse));
+                                written_through = Some(quote!(
+                                    <#group_ty as #grouped_unparse>::unparse_with(
+                                        #field_ident,
+                                        <#group_ty as #grouped>::slot(#field_ident),
+                                        #v_sink,
+                                    )?;
+                                ));
+                            }
+                        }
                     }
-                    ret.extend(quote!(
-                        <_ as #trait_fullpath>::unparse(#field_ident, #v_sink)?;
+                    ret.extend(written_through.unwrap_or_else(
+                        || quote!(<_ as #trait_fullpath>::unparse(#field_ident, #v_sink)?;),
                     ));
                 }
             }
@@ -636,7 +705,9 @@ pub(crate) trait Adt {
         let v_self: TokenStream = quote!(self);
 
         let span_impl = self.extract_inner(ident, &v_self, |fields, _variant| {
-            for (_, _, field) in fields {
+            // The span of each folded field, in order.
+            let mut spans: Vec<TokenStream> = Vec::new();
+            for (_, field_ident, field) in fields {
                 if field.has_default() {
                     continue;
                 }
@@ -646,22 +717,35 @@ pub(crate) trait Adt {
                 // composite / bounded field types like `WithSpan<_, S>`. (For a bare unbounded type
                 // param, add_spanned_param_predicates already adds the matching bound — harmless dup.)
                 let field_ty = &field.ty;
-                let bound_tys =
-                    propagated(field, field_ty).unwrap_or_else(|| vec![field_ty.clone()]);
-                for bound_ty in bound_tys {
-                    where_predicates
-                        .push(parse_quote!(#bound_ty: #syan::span::Spanned<Span = #tp_span>));
+                let spanned: Path = parse_quote!(#syan::span::Spanned<Span = #tp_span>);
+                let mut span = quote!(#syan::span::Spanned::span(#field_ident));
+                match propagated(field, field_ty) {
+                    None => where_predicates.push(parse_quote!(#field_ty: #spanned)),
+                    Some(propagation) => {
+                        // Only what is listed: a group's content is not part of its span.
+                        for bound_ty in &propagation.listed {
+                            where_predicates.push(parse_quote!(#bound_ty: #spanned));
+                        }
+                        // `group`: a group's span is its delimiters', so the field itself is
+                        // bounded `GroupedSpanned`, which asks nothing of the content and lets an
+                        // alias keep its delimiters unspelled.
+                        if propagation.content.is_some() {
+                            let grouped_spanned: Path =
+                                parse_quote!(#syan::_imp::group::GroupedSpanned);
+                            where_predicates.push(parse_quote!(
+                                #field_ty: #grouped_spanned<Span = #tp_span>
+                            ));
+                            span =
+                                quote!(<#field_ty as #grouped_spanned>::group_span(#field_ident));
+                        }
+                    }
                 }
+                spans.push(span);
             }
             let ret = quote! {
                 let __syan_span = <#tp_span as ::core::default::Default>::default();
-                #(for (_, field, Field{attrs, ..}) in fields){
-                    #(if !attrs.has_default()) {
-                        let __syan_span = #syan::span::Span::migrate(
-                            __syan_span,
-                            #syan::span::Spanned::span(#field)
-                        );
-                    }
+                #(for span in &spans) {
+                    let __syan_span = #syan::span::Span::migrate(__syan_span, #span);
                 }
                 __syan_span
             };
