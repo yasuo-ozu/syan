@@ -1,9 +1,10 @@
 //! Separator handling between derived fields.
 //!
-//! A plain field skips whatever separator the source reports; `#[joint]` demands there was none and
+//! A plain field skips whatever separator the source reports; `#[joint]` skips nothing, and
 //! `#[alone]` demands there was one. On text the separator is whitespace; on a `TokenStream` it is
 //! the spacing the lexer recorded.
 
+use syan::error::ParseError;
 use syan::parse::Parse;
 use syan::symbol::Token;
 
@@ -47,11 +48,34 @@ fn plain_field_accepts_either_spacing() {
     assert!(plain("x\n\ty"));
 }
 
+/// `#[joint]` skips nothing, so a leaf after a space fails at the space, with its own error.
 #[test]
-fn joint_field_demands_adjacency() {
+fn joint_field_skips_nothing() {
     assert!(adjacent("xy"));
-    assert!(!adjacent("x y"), "#[joint] must reject a separator");
-    assert!(!adjacent("x\ny"), "#[joint] must reject a newline too");
+    let e = Parse::parse("x y").map(|_: Adjacent<Text>| ()).unwrap_err();
+    assert!(matches!(e, ParseError::Expected { .. }), "{e:?}");
+    assert_eq!((e.span().line, e.span().col), (1, 2), "at the space");
+    assert!(!adjacent("x\ny"), "a newline too");
+}
+
+#[derive(Parse)]
+struct Inner<S> {
+    _b: Token![S => y],
+}
+
+#[derive(Parse)]
+struct JointInner<S> {
+    _a: Token![S => x],
+    #[joint]
+    _inner: Inner<S>,
+}
+
+/// A derived node skips before its own first field, so after `#[joint]` it still accepts a space.
+#[test]
+fn joint_node_skips_for_itself() {
+    let joint_inner = |src| Parse::parse(src).map(|_: JointInner<Text>| ()).is_ok();
+    assert!(joint_inner("xy"));
+    assert!(joint_inner("x y"));
 }
 
 #[test]
@@ -59,6 +83,34 @@ fn alone_field_demands_a_separator() {
     assert!(separated("x y"));
     assert!(separated("x   y"));
     assert!(!separated("xy"), "#[alone] must reject adjacency");
+}
+
+#[derive(Parse)]
+struct AloneEnd<S> {
+    _a: Token![S => x],
+    #[alone]
+    _end: syan::nested::End,
+}
+
+#[derive(Parse)]
+struct JointEnd<S> {
+    _a: Token![S => x],
+    #[joint]
+    _end: syan::nested::End,
+}
+
+/// The end of input counts as a separator for `#[alone]`. After `#[joint]`, `End` skips the space
+/// itself.
+#[test]
+fn end_of_input_is_a_separator() {
+    let alone = |src| Parse::parse(src).map(|_: AloneEnd<Text>| ()).is_ok();
+    let joint = |src| Parse::parse(src).map(|_: JointEnd<Text>| ()).is_ok();
+    assert!(alone("x"));
+    assert!(alone("x "));
+    assert!(!alone("xy"), "an atom right after still needs a separator");
+    assert!(joint("x"));
+    assert!(joint("x "));
+    assert!(!joint("x y"));
 }
 
 /// Leading whitespace is a separator like any other, so the first field skips it too.

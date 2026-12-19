@@ -67,7 +67,8 @@ node serves both text and a `TokenStream`.
 [`syan-literal`](https://docs.rs/syan-literal), which you add beside `syan`.
 
 Separators between fields are skipped, so `"x=1"` and `"x  =  1"` both parse. When spacing matters,
-`#[joint]` demands none and `#[alone]` demands one.
+`#[joint]` skips none, so the field sees the space itself, and `#[alone]` demands one, or the end of
+the input.
 
 ## Combinators
 
@@ -82,6 +83,9 @@ Sequencing is the field order. Everything else is a type you put in a field.
 | `Unordered<T, U>` | `T` then `U`, or `U` then `T` |
 | `Joint<T>` | a sequence with no space between the parts |
 | `Attempt<T>` | `T`, rewinding the stream if it fails |
+| `Begin` | the separators at the start of the input |
+| `End` | nothing, at the end of the input |
+| `EndLine` | a line break, or the end of the input |
 
 `Token![Span => +]` names a punctuation or keyword token, carrying a span of your source's type.
 
@@ -179,8 +183,8 @@ Positions count the arguments as written, so an alias like `GroupParen<T, S>` hi
 from them; list those types by name. `Punctuated` and tuples are split the same way, for `Parse`,
 `Unparse` and `Spanned` alike, with the recursive type on either side: a `Punctuated` whose
 separators are the cycle works too. A cycle's `Parse::Error` is the union of the errors of every type
-it parses from outside the cycle, led by `ParseError` when the cycle can raise one of its own (a
-`#[joint]` field, a group, a tuple). It is `ParseError` as long as the first of them fails with
+it parses from outside the cycle, led by `ParseError` when the cycle can raise one of its own (an
+`#[alone]` field, a group, a tuple). It is `ParseError` as long as the first of them fails with
 `ParseError`, and `Infallible` for a cycle that cannot fail. The `#[recurse]` docs have the details.
 
 ## Visitors

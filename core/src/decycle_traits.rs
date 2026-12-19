@@ -78,17 +78,20 @@ pub trait Parse<Atom: ::syan::span::Spanned>: ::core::marker::Sized {
 
     /// Parse, and require the input to be exhausted — "parse this whole file".
     ///
-    /// Same as [`parse`](Self::parse) followed by [`Eof`](::syan::nested::eof::Eof), so trailing
-    /// separators are fine but trailing content is an error. The error type is the universal
-    /// [`ParseError`](::syan::error::ParseError), since the leftover-input failure is not one
-    /// `Self::Error` can necessarily express.
+    /// Same as [`Begin`](::syan::nested::begin::Begin), [`parse`](Self::parse), then
+    /// [`End`](::syan::nested::end::End), so separators around it are fine but trailing content is
+    /// an error. The error type is the universal [`ParseError`](::syan::error::ParseError), since
+    /// the leftover-input failure is not one `Self::Error` can necessarily express.
     fn parse_all(
         stream: impl ::syan::parse::into_parse_stream::IntoParseStream<Atom = Atom>,
     ) -> ::core::result::Result<Self, ::syan::error::ParseError<::syan::span::SpanOf<Atom>>> {
         let mut stream =
             ::syan::parse::into_parse_stream::IntoParseStream::into_parse_stream(stream);
+        <::syan::nested::begin::Begin as ::syan::parse::parse::Parse<Atom>>::parse_stream(
+            &mut stream,
+        )?;
         let value = Self::parse_stream(&mut stream).map_err(::core::convert::Into::into)?;
-        <::syan::nested::eof::Eof as ::syan::parse::parse::Parse<Atom>>::parse_stream(&mut stream)?;
+        <::syan::nested::end::End as ::syan::parse::parse::Parse<Atom>>::parse_stream(&mut stream)?;
         ::core::result::Result::Ok(value)
     }
 

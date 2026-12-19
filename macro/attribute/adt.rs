@@ -95,8 +95,8 @@ pub(crate) struct ErrorLeaf {
 /// type. See [`LeafErrorFold`].
 pub(crate) struct CycleErrors {
     pub leaves: Vec<ErrorLeaf>,
-    /// Some member can fail with a `ParseError` that is no leaf's: the derive's own (`#[joint]`,
-    /// `#[alone]`, a `#[group]` holder), or one a wrapper around a member fixes (a tuple, a group).
+    /// Some member can fail with a `ParseError` that is no leaf's: the derive's own (`#[alone]`, a
+    /// `#[group]` holder), or one a wrapper around a member fixes (a tuple, a group).
     pub parse_error: bool,
     /// Some member holds another inside a wrapper that cannot fail (`Option`, `Result`,
     /// `PhantomData`), whose `Infallible` the body has to lift.
@@ -481,11 +481,11 @@ pub(crate) trait Adt {
                         )
                     });
                     ret.extend(quote!(
-                        #(if let Some(spacing) = spacing) {
+                        #(if spacing == Some(Spacing::Alone)) {
                             let #field_ident = ::core::result::Result::map_err(
                                 #syan::parse::parse_stream::ParseStream::validate_spacing(
                                     &mut *#v_stream,
-                                    #{spacing == Spacing::Joint}
+                                    false
                                 ),
                                 #lift_own,
                             )?;

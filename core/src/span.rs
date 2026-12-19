@@ -265,3 +265,15 @@ impl<T> Spanned for core::marker::PhantomData<T> {
 
     fn span(&self) -> Self::Span {}
 }
+
+impl Spanned for char {
+    type Span = ();
+
+    fn span(&self) -> Self::Span {}
+}
+
+impl Spanned for u8 {
+    type Span = ();
+
+    fn span(&self) -> Self::Span {}
+}

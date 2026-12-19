@@ -20,6 +20,7 @@ fn random() -> u64 {
 /// # Field attributes
 ///
 /// - `#[group(self.field)]`, `#[joint]`, `#[alone]`, `#[default]` — grouping/spacing/skip controls.
+///   `#[joint]` skips no separator before the field; `#[alone]` demands one, or the end of input.
 /// - `#[propagate(..)]` — inside a `#[recurse]` module only: write this field's bound on the listed
 ///   positions or types, or with `group` on the group traits, instead of on the field type. See
 ///   `#[recurse]`, "Splitting a wrapper's bound".
@@ -252,7 +253,7 @@ pub fn symbol(input: TokenStream1) -> TokenStream1 {
 ///
 /// in a fixed order: members as declared, each one's own fields in order, then its `#[group]`
 /// contents, each leaf once. **`ParseError<SpanOf<A>>` leads the fold** when the cycle can fail with
-/// a `ParseError` no leaf accounts for: a `#[joint]` or `#[alone]` field, a `#[group]` holder, a
+/// a `ParseError` no leaf accounts for: an `#[alone]` field, a `#[group]` holder, a
 /// `#[propagate(group)]` field, or a member inside a wrapper whose error is fixed to `ParseError`
 /// (a tuple of two or more, a group, `Joint`, `Unordered`, or any wrapper but `Box`, `Vec`,
 /// `VecDeque`, `HashSet`, `BTreeSet`, `[T; N]`, `Attempt`, `WithSpan`, `Option`, `Result`,
