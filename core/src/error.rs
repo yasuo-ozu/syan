@@ -98,7 +98,8 @@ pub enum ParseError<S = ()> {
     Eof { span: S },
     /// A delimited group was expected.
     Group { span: S },
-    /// Spacing was wrong: `want_joint` records which of `#[joint]` / `#[alone]` was asked for.
+    /// Spacing was wrong: `want_joint` records whether no space ([`Joint`](crate::nested::Joint)) or a
+    /// space (`#[alone]`) was asked for.
     Spacing { span: S, want_joint: bool },
     /// A literal of this kind was expected, or was malformed.
     Literal { span: S, kind: LitKind },

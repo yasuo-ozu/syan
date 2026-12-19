@@ -408,7 +408,7 @@ impl Expansion {
                     crate::attribute::propagated(field, &field.ty)
                         .is_some_and(|propagation| propagation.content.is_some())
                 };
-                if has("joint") || has("alone") || has("group") || through_group() {
+                if has("alone") || has("group") || through_group() {
                     errors.parse_error = true;
                 }
                 match field_error(&field.ty, &members) {

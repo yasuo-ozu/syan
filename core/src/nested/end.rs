@@ -13,21 +13,21 @@ use crate::span::{SpanOf, Spanned};
 /// It works over any atom family: `char`, `u8` and `TokenTree` alike. [`Unparse`] writes nothing.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Eof;
+pub struct End;
 
-impl<Atom: Spanned> Parse<Atom> for Eof {
+impl<Atom: Spanned> Parse<Atom> for End {
     type Error = ParseError<SpanOf<Atom>>;
 
     fn parse_stream<__S: ParseStream<Atom = Atom>>(stream: &mut __S) -> Result<Self, Self::Error> {
         stream.skip_sep();
         match stream.peek() {
-            None => Ok(Eof),
+            None => Ok(End),
             Some(atom) => Err(ParseError::expected(atom.span(), "end of input")),
         }
     }
 }
 
-impl<Atom> Unparse<Atom> for Eof {
+impl<Atom> Unparse<Atom> for End {
     fn unparse<S: Emitter<Atom>>(&self, _: &mut S) -> Result<(), S::Error> {
         Ok(())
     }

@@ -4,8 +4,8 @@
 //! plain field's type as much as a part a `#[propagate(..)]` lists. Every member of the cycle gets
 //! the same error type, the left fold `<<E1 as UnionWith<E2>>::Output as UnionWith<E3>>::Output ..`
 //! of the leaves' errors, members as declared and each one's fields in order, led by `ParseError`
-//! when the cycle can raise one no leaf accounts for (a `#[joint]` field, a group, a tuple around a
-//! member). A cycle without leaves keeps the universal `ParseError`.
+//! when the cycle can raise one no leaf accounts for (an `#[alone]` field, a group, a tuple around
+//! a member). A cycle without leaves keeps the universal `ParseError`.
 //!
 //! What comes out at a concrete atom is therefore decided by the leaves, and the first entry of the
 //! fold decides most: `ParseError` on the left absorbs anything convertible into it, so a grammar
@@ -550,8 +550,8 @@ fn a_cycle_of_infallible_leaves_cannot_fail_on_tokens() {
     assert!(matches!(holder.value, cannot_fail::Value::Mark(Some(_))));
 }
 
-/// The same, with a `#[joint]` field: `validate_spacing` can fail with a `ParseError`, which then
-/// leads the fold.
+/// The same, with a `#[joint]` field: the derive checks nothing before it, so the cycle still
+/// cannot fail.
 #[syan::parse::recurse]
 mod joint_field {
     use syan::parse::Parse;
@@ -571,10 +571,37 @@ mod joint_field {
 }
 
 #[test]
-fn a_joint_field_makes_it_parse_error() {
-    error_is::<joint_field::Holder<Span>, Text, ParseError<Span>>();
-    let holder: joint_field::Holder<Span> = Parse::parse("*").unwrap();
+fn a_joint_field_adds_no_error() {
+    error_is::<joint_field::Holder<Span>, Text, std::convert::Infallible>();
+    let Ok(holder) = joint_field::Holder::<Span>::parse("*");
     assert!(matches!(holder.value, joint_field::Value::Mark(Some(_))));
+}
+
+/// The same, with an `#[alone]` field: `validate_spacing` can fail with a `ParseError`, which then
+/// leads the fold.
+#[syan::parse::recurse]
+mod alone_field {
+    use syan::parse::Parse;
+    use syan::symbol::Token;
+
+    #[derive(Parse)]
+    pub struct Holder<S: syan::span::Span> {
+        #[alone]
+        pub value: Value<S>,
+    }
+
+    #[derive(Parse)]
+    pub enum Value<S: syan::span::Span> {
+        Mark(Option<Token![S => *]>),
+        Nested(Box<Holder<S>>),
+    }
+}
+
+#[test]
+fn an_alone_field_makes_it_parse_error() {
+    error_is::<alone_field::Holder<Span>, Text, ParseError<Span>>();
+    let holder: alone_field::Holder<Span> = Parse::parse(" *").unwrap();
+    assert!(matches!(holder.value, alone_field::Value::Mark(Some(_))));
 }
 
 /// The same, holding a member in a tuple, whose error is `ParseError` whatever its elements'.

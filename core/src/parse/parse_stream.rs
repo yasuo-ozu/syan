@@ -54,8 +54,8 @@ pub trait ParseStream {
     fn skip_sep(&mut self) -> bool;
 
     /// Check the spacing before the next atom: `is_joint` demands no separator here, `false` demands
-    /// one. Fails with [`ParseError::Spacing`](crate::error::ParseError::Spacing) if the input
-    /// disagrees.
+    /// one, and the end of input counts as one. Fails with
+    /// [`ParseError::Spacing`](crate::error::ParseError::Spacing) if the input disagrees.
     fn validate_spacing<S: Span>(
         &mut self,
         is_joint: bool,
@@ -65,7 +65,8 @@ pub trait ParseStream {
         Self::Atom: Spanned<Span = S>,
     {
         let first_peek = self.peek().map(|a| a.span()).unwrap_or_default();
-        if self.skip_sep() == is_joint {
+        let spaced = self.skip_sep() || (!is_joint && self.peek().is_none());
+        if spaced == is_joint {
             let last_peek = self.peek().map(|a| a.span()).unwrap_or_default();
             let span = first_peek.migrate(last_peek);
             if is_joint {

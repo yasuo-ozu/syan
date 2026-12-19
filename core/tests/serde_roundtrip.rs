@@ -47,7 +47,7 @@ struct Many<S> {
 #[serde(bound(serialize = "S: Serialize", deserialize = "S: Deserialize<'de>"))]
 struct Whole<S> {
     items: Vec<Integer>,
-    eof: syan::nested::Eof,
+    end: syan::nested::End,
     #[serde(skip)]
     _s: core::marker::PhantomData<S>,
 }
@@ -150,8 +150,8 @@ fn punctuated_has_a_stable_encoding() {
 }
 
 #[test]
-fn a_node_ending_in_eof_round_trips() {
-    // `Eof` is a marker: it carries nothing, so it encodes as a unit struct and reads back as
+fn a_node_ending_in_end_round_trips() {
+    // `End` is a marker: it carries nothing, so it encodes as a unit struct and reads back as
     // itself. A grammar that ends with one still round-trips whole.
     let w: Whole<Text> = Parse::parse("1 2 3").expect("parses to the end");
     assert_eq!(w.items.len(), 3);
@@ -159,9 +159,9 @@ fn a_node_ending_in_eof_round_trips() {
     assert_eq!(first, second);
     let back: Whole<Text> = serde_json::from_str(&first).unwrap();
     assert_eq!(back.items.len(), 3);
-    assert_eq!(back.eof, syan::nested::Eof);
+    assert_eq!(back.end, syan::nested::End);
     assert_eq!(
-        serde_json::to_string(&w.eof).unwrap(),
+        serde_json::to_string(&w.end).unwrap(),
         "null",
         "a marker encodes as unit"
     );
