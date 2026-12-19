@@ -77,8 +77,8 @@ fn text_type_form() {
 fn text_type_form_rejects() {
     // Another delimiter fails where it is.
     let err = <GroupAngle<Integer, Span>>::parse("(1)").unwrap_err();
-    assert!(matches!(err, ParseError::Expected { .. }), "{err:?}");
-    assert_eq!(err.span().loc, 0);
+    assert!(matches!(err, ParseError::Symbol { .. }), "{err:?}");
+    assert_eq!(err.to_string(), "1:1: expected `<`");
 
     // A missing closer fails at the end of the input.
     let err = <GroupAngle<Integer, Span>>::parse("<1").unwrap_err();
@@ -366,7 +366,7 @@ mod tokens {
     fn type_form_rejects() {
         // `(1)` is one group token, not a `<`.
         let err = <GroupAngle<Integer, Span>>::parse(stream("(1)")).unwrap_err();
-        assert!(matches!(err, ParseError::Expected { .. }), "{err:?}");
+        assert!(matches!(err, ParseError::Symbol { .. }), "{err:?}");
         let err = <GroupAngle<Integer, Span>>::parse(stream("<1")).unwrap_err();
         assert!(matches!(err, ParseError::Eof { .. }), "{err:?}");
     }
