@@ -70,6 +70,11 @@ pub mod pair {
     }
 }
 
+/// Where a text span starts and ends, as `char` offsets.
+fn ends(span: Span) -> (u32, u32) {
+    (span.loc, span.end_loc)
+}
+
 /// The text of an integer leaf.
 fn int<S>(n: &syan::span::WithSpan<syan_literal::Integer, S>) -> &str {
     &n.slot.value
@@ -132,9 +137,9 @@ fn written_out_group_by_position() {
         panic!("the second item is the nested list");
     };
     assert_eq!(nested.items.slot.len(), 2);
-    // `Group`'s span is its delimiters'; `migrate` on the text source keeps the later one.
-    assert_eq!(list.span().loc, 12);
-    assert_eq!(nested.span().loc, 9);
+    // `Group`'s span runs from its opener to its closer.
+    assert_eq!(ends(list.span()), (0, 12));
+    assert_eq!(ends(nested.span()), (3, 9));
 }
 
 // ── An alias, by type ────────────────────────────────────────────────────────────────────────────
@@ -182,7 +187,7 @@ fn render_group_alias<S: syan::span::Span>(list: &group_alias::List<S>) -> Strin
 fn alias_by_type() {
     let list: group_alias::List<Span> = Parse::parse("(1 (2 3) 4)").unwrap();
     assert_eq!(render_group_alias(&list), "(1 (2 3) 4)");
-    assert_eq!(list.span().loc, 10);
+    assert_eq!(ends(list.span()), (0, 10));
 }
 
 // ── Positions and types mixed in one attribute ───────────────────────────────────────────────────
@@ -214,7 +219,7 @@ fn positions_and_types_mixed() {
     let list: mixed::List<Span> = Parse::parse("[[1] 2]").unwrap();
     assert_eq!(list.items.slot.len(), 2);
     assert!(matches!(&list.items.slot[0], mixed::Item::List(l) if l.items.slot.len() == 1));
-    assert_eq!(list.span().loc, 6);
+    assert_eq!(ends(list.span()), (0, 6));
 }
 
 // ── `#[propagate]` alone is position 0 ───────────────────────────────────────────────────────────
@@ -258,7 +263,7 @@ fn render_default_position<S: syan::span::Span>(list: &default_position::List<S>
 fn bare_attribute_is_position_zero() {
     let list: default_position::List<Span> = Parse::parse("<1 <2 3> 4>").unwrap();
     assert_eq!(render_default_position(&list), "<1 <2 3> 4>");
-    assert_eq!(list.span().loc, 10);
+    assert_eq!(ends(list.span()), (0, 10));
 }
 
 #[cfg(feature = "proc_macro2")]
@@ -341,11 +346,11 @@ const PAIR_SRC: &str = "[1, <[2, 3]>, <4;>, 5]";
 fn user_wrapper_by_position() {
     let list: pair_positions::List<Span> = Parse::parse(PAIR_SRC).unwrap();
     assert_eq!(render_pair_list(&list), PAIR_SRC);
-    assert_eq!(list.span().loc, 21);
+    assert_eq!(ends(list.span()), (0, 21));
     let pair_positions::Item::Angle(angle) = &list.items[1].item else {
         panic!("the second item is `<[2, 3]>`");
     };
-    assert_eq!(angle.span().loc, 11);
+    assert_eq!(ends(angle.span()), (4, 11));
 }
 
 #[cfg(feature = "proc_macro2")]
@@ -408,7 +413,7 @@ fn user_wrapper_by_type() {
     };
     assert!(angle.inner.punct.is_some());
     assert!(matches!(&*angle.inner.item, pair_types::Item::Num(n) if int(n) == "4"));
-    assert_eq!(list.span().loc, 21);
+    assert_eq!(ends(list.span()), (0, 21));
 }
 
 #[cfg(feature = "proc_macro2")]
@@ -489,12 +494,12 @@ fn punctuated_parse_and_span() {
     let punctuated::Item::List(list) = item else {
         unreachable!()
     };
-    assert_eq!(list.span().loc, 12);
+    assert_eq!(ends(list.span()), (0, 12));
     let punctuated::Item::Bracketed(b) = list.items.get(1).unwrap() else {
         panic!("the second item is the bracketed list");
     };
     assert_eq!(b.items.len(), 2);
-    assert_eq!(b.span().loc, 11);
+    assert_eq!(ends(b.span()), (4, 11));
 }
 
 #[cfg(feature = "proc_macro2")]
@@ -569,7 +574,8 @@ fn punctuated_leaf_item_parse_and_span() {
     let list: punctuated_leaf_item::List<Span> = Parse::parse(PUNCTUATED_LEAF_ITEM_SRC).unwrap();
     // `<3, 4>` and `[6 <7> 8]` are separators, so the top list holds only these four.
     assert_eq!(leaf_item_numbers(&list.items), ["1", "2", "5", "9"]);
-    assert_eq!(list.span().loc, PUNCTUATED_LEAF_ITEM_SRC.len() - 1);
+    let end = PUNCTUATED_LEAF_ITEM_SRC.len() as u32 - 1;
+    assert_eq!(ends(list.span()), (0, end));
 }
 
 #[test]
@@ -658,12 +664,12 @@ const TUPLE_SRC: &str = "<1, [;2 ;<3,>],>";
 fn tuples_parse_and_span() {
     let list: tuples::Trailing<Span> = Parse::parse(TUPLE_SRC).unwrap();
     assert_eq!(list.items.len(), 2);
-    assert_eq!(list.span().loc, 15);
+    assert_eq!(ends(list.span()), (0, 15));
     let tuples::Item::Leading(leading) = &list.items[1].0 else {
         panic!("the second item is the `;`-led list");
     };
     assert_eq!(leading.items.len(), 2);
-    assert_eq!(leading.span().loc, 13);
+    assert_eq!(ends(leading.span()), (4, 13));
     let item = tuples::Item::Trailing(list);
     assert_eq!(render_tuple_item(&item), TUPLE_SRC);
 }
@@ -777,8 +783,10 @@ const WHOLE_GROUP_SRC: &str = "[1 (2 {3, [4]}) @[(5 6)] 7]";
 fn whole_group_parse_and_span() {
     let item: whole_group::Item<Span> = Parse::parse(WHOLE_GROUP_SRC).unwrap();
     assert_eq!(render_whole_group(&item), WHOLE_GROUP_SRC);
-    // A group's span is its delimiters', and `migrate` on the text source keeps the later one.
-    assert_eq!(item.span().loc, WHOLE_GROUP_SRC.len() - 1);
+    // A group's span runs from its opener to its closer.
+    let at = |s: &str| WHOLE_GROUP_SRC.find(s).unwrap() as u32;
+    let end = WHOLE_GROUP_SRC.len() as u32 - 1;
+    assert_eq!(ends(item.span()), (0, end));
     let whole_group::Item::Written(top) = &item else {
         panic!("the outermost group is the written-out one");
     };
@@ -787,14 +795,14 @@ fn whole_group_parse_and_span() {
     else {
         panic!("expected `1 (..) @[..] 7` inside the outer group");
     };
-    assert_eq!(aliased.span().loc, WHOLE_GROUP_SRC.find(") @").unwrap());
+    assert_eq!(ends(aliased.span()), (at("(2"), at(") @")));
     let whole_group::Item::Listed(listed) = &aliased.items.slot[1] else {
         panic!("the parenthesised group holds `2 {{..}}`");
     };
     assert_eq!(listed.items.slot.len(), 2);
-    assert_eq!(listed.span().loc, WHOLE_GROUP_SRC.find('}').unwrap());
+    assert_eq!(ends(listed.span()), (at("{"), at("}")));
     assert_eq!(nested.inner.slot.len(), 2);
-    assert_eq!(nested.span().loc, WHOLE_GROUP_SRC.find(")] ").unwrap() + 1);
+    assert_eq!(ends(nested.span()), (at("@"), at(")] ") + 1));
 }
 
 #[test]

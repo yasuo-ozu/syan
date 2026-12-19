@@ -537,21 +537,22 @@ mod propagated_spanned_structural {
 fn propagated_group_span_needs_no_content_span() {
     use syan::span::Spanned;
     const SRC: &str = "@ @ . [a] [bc]";
+    let ends = |s: Span| (s.loc as usize, s.end_loc as usize);
 
     let outer: propagated_spanned_ranked::Tagged<Span> = Parse::parse(SRC).unwrap();
     assert_eq!(outer.tag.slot, Word("bc".into()));
-    assert_eq!(outer.span().loc, SRC.rfind(']').unwrap());
+    assert_eq!(ends(outer.span()), (0, SRC.rfind(']').unwrap()));
     let propagated_spanned_ranked::Item::Tagged(inner) = &*outer.body else {
         panic!("the body of the outer `@` is the inner one");
     };
-    assert_eq!(inner.span().loc, SRC.find(']').unwrap());
+    assert_eq!(ends(inner.span()), (2, SRC.find(']').unwrap()));
 
     let outer: propagated_spanned_structural::Tagged<Span> = Parse::parse(SRC).unwrap();
-    assert_eq!(outer.span().loc, SRC.rfind(']').unwrap());
+    assert_eq!(ends(outer.span()), (0, SRC.rfind(']').unwrap()));
     let propagated_spanned_structural::Item::Tagged(inner) = &*outer.body else {
         panic!("the body of the outer `@` is the inner one");
     };
-    assert_eq!(inner.span().loc, SRC.find(']').unwrap());
+    assert_eq!(ends(inner.span()), (2, SRC.find(']').unwrap()));
 }
 
 // The token source with the default engine is in `recurse_propagate.rs` (`whole_group`).

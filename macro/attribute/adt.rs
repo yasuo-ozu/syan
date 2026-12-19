@@ -685,7 +685,6 @@ pub(crate) trait Adt {
 
         let tp_span: Ident = parse_quote!(__Syan_Span);
 
-        add_spanned_param_predicates(&mut where_predicates, generics, syan, &tp_span);
         generic_params.push(parse_quote!(#tp_span: #syan::span::Span));
         proc_macro_error::append_dummy(quote! {
             impl< #generic_params > #trait_fullpath for #ident #ty_generics {
@@ -714,8 +713,8 @@ pub(crate) trait Adt {
                 // Every folded field must report the impl's span type `__Syan_Span`. Constraining it
                 // here pins the invented span param (fixes E0207 "unconstrained") and makes the
                 // `Span::migrate(acc, Spanned::span(field))` fold type-check (fixes E0308) for
-                // composite / bounded field types like `WithSpan<_, S>`. (For a bare unbounded type
-                // param, add_spanned_param_predicates already adds the matching bound — harmless dup.)
+                // composite / bounded field types like `WithSpan<_, S>`. Only field types are
+                // bounded, not the node's type params: a span param `S` is a `Span`, not `Spanned`.
                 let field_ty = &field.ty;
                 let spanned: Path = parse_quote!(#syan::span::Spanned<Span = #tp_span>);
                 let mut span = quote!(#syan::span::Spanned::span(#field_ident));

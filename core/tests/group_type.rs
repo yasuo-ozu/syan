@@ -18,7 +18,7 @@ fn text_reads_the_delimiters_as_characters() {
     let values: Vec<&str> = g.slot.iter().map(|n| n.slot.value.as_str()).collect();
     assert_eq!(values, ["1", "2", "3"]);
     assert_eq!(g.open.span.loc, 0);
-    assert_eq!(g.span().loc, 8);
+    assert_eq!((g.span().loc, g.span().end_loc), (0, 8));
 }
 
 #[test]

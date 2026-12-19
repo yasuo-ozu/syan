@@ -58,13 +58,13 @@ fn text_type_form() {
     let g: GroupAngle<Integer, Span> = Parse::parse("<1>").unwrap();
     assert_eq!(g.slot.value, "1");
     assert_eq!((g.open.span.loc, g.close.span.loc), (0, 2));
-    // A group's span is its delimiters', and `migrate` on the text source keeps the later one.
-    assert_eq!(g.span().loc, 2);
+    // A group's span runs from its opener to its closer.
+    assert_eq!((g.span().loc, g.span().end_loc), (0, 2));
 
     let g: GroupAngle<Integer, Span> = Parse::parse("< 1 >").unwrap();
     assert_eq!(g.slot.value, "1");
     assert_eq!((g.open.span.loc, g.close.span.loc), (0, 4));
-    assert_eq!(g.span().loc, 4);
+    assert_eq!((g.span().loc, g.span().end_loc), (0, 4));
 
     // Openers and closers written together are still one character each.
     let g: GroupAngle<GroupAngle<Integer, Span>, Span> = Parse::parse("<<1>>").unwrap();
@@ -111,7 +111,7 @@ fn text_holder_outside_a_cycle() {
         (args.angle.open.span.loc, args.angle.close.span.loc),
         (0, 6)
     );
-    assert_eq!(args.span().loc, SRC.len() - 1);
+    assert_eq!((args.span().loc, args.span().end_loc), (0, 6));
 
     assert!(holder_plain::Args::<Span>::parse("[1 2 3]").is_err());
     assert!(holder_plain::Args::<Span>::parse("<1 2 3").is_err());
@@ -188,14 +188,12 @@ mod propagated_ranked {
     }
 }
 
-// The bound on `S` is written twice here, and has to be. Under the structural engine, the bounds of
-// a `#[propagate(group)]` field whose content names a cycle member mention that member, `Item<S>`.
+// The bound on `S` is in a where-clause here, and has to be. Under the structural engine, the bounds
+// of a `#[propagate(group)]` field whose content names a cycle member mention that member, `Item<S>`.
 // The engine copies the where-clause bounds onto a helper trait of its own, but not the inline ones,
 // and there `Item<S>` needs `S: Span`. With the inline bound alone, the expansion fails with E0277,
-// "`S: Span` is not satisfied" (pinned in `ui.rs`). With the where-clause alone, the derived
-// `Spanned` asks `S: Spanned`, which no span type is: it leaves a type parameter alone only when the
-// parameter has an inline bound. `GroupBracket` needs the same; the ranked engine, above, needs the
-// inline bound only.
+// "`S: Span` is not satisfied" (pinned in `ui.rs`). `GroupBracket` needs the same; the ranked
+// engine, above, does not.
 #[syan::parse::recurse(structural)]
 mod propagated_structural {
     use syan::nested::group::GroupAngle;
@@ -204,7 +202,7 @@ mod propagated_structural {
     use syan_literal::Integer;
 
     #[derive(Parse, Unparse, Spanned)]
-    pub struct List<S: syan::span::Span>
+    pub struct List<S>
     where
         S: syan::span::Span,
     {
@@ -213,7 +211,7 @@ mod propagated_structural {
     }
 
     #[derive(Parse, Unparse, Spanned)]
-    pub enum Item<S: syan::span::Span>
+    pub enum Item<S>
     where
         S: syan::span::Span,
     {
@@ -236,12 +234,14 @@ where
     for src in ["<1 <2> 3>", "<1 <2 <3 <4>>> 5>", "<<1>>", "<>"] {
         let list = L::parse(src).unwrap();
         assert_eq!(list.render(), src);
-        assert_eq!(list.span().loc, src.len() - 1, "{src}");
+        let end = src.len() as u32 - 1;
+        assert_eq!((list.span().loc, list.span().end_loc), (0, end), "{src}");
     }
     let src = nested(40);
     let item = I::parse(&*src).unwrap();
     assert_eq!(item.render(), src);
-    assert_eq!(item.span().loc, src.len() - 1);
+    let end = src.len() as u32 - 1;
+    assert_eq!((item.span().loc, item.span().end_loc), (0, end));
 
     // A missing closer, deep inside.
     assert!(L::parse("<1 <2 <3> 4>").is_err());

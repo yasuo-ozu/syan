@@ -20,14 +20,7 @@ use syan::symbol::{chars, Symbol};
 
 #[test]
 fn a_span_is_kept_by_value() {
-    let e = ParseError::expected(
-        Span {
-            line: 3,
-            col: 7,
-            loc: 42,
-        },
-        "a digit",
-    );
+    let e = ParseError::expected(Span::at(3, 7, 42), "a digit");
     // No rendering and no allocation: the span is the span.
     assert_eq!(e.span().loc, 42);
     assert_eq!(e.span().line, 3);
@@ -100,22 +93,8 @@ fn a_literal_failure_names_the_literal_kind() {
 #[test]
 fn an_aggregate_renders_its_alternatives() {
     use syan::error::Error;
-    let a = ParseError::expected(
-        Span {
-            line: 1,
-            col: 1,
-            loc: 5,
-        },
-        "`x`",
-    );
-    let b = ParseError::expected(
-        Span {
-            line: 1,
-            col: 1,
-            loc: 9,
-        },
-        "`y`",
-    );
+    let a = ParseError::expected(Span::at(1, 1, 5), "`x`");
+    let b = ParseError::expected(Span::at(1, 1, 9), "`y`");
     let agg = ParseError::from_cause(vec![a, b]);
     assert_eq!(agg.alternatives().len(), 2);
     let text = agg.to_string();
@@ -131,14 +110,7 @@ fn an_aggregate_renders_its_alternatives() {
 /// The escape hatch is the only allocating variant, and it is off the hot path.
 #[test]
 fn other_carries_an_owned_message() {
-    let e = ParseError::other(
-        Span {
-            line: 2,
-            col: 2,
-            loc: 7,
-        },
-        "something bespoke",
-    );
+    let e = ParseError::other(Span::at(2, 2, 7), "something bespoke");
     assert!(matches!(e, ParseError::Other(..)));
     assert!(e.to_string().starts_with("something bespoke"), "{e}");
     assert_eq!(e.span().loc, 7);
@@ -200,7 +172,7 @@ fn an_aggregate_reports_the_farthest_alternatives_position() {
     let mut stream = IntoParseStream::into_parse_stream("aaab".to_string());
     let agg = Alt::parse_stream(&mut stream).unwrap_err();
 
-    let spans: Vec<usize> = agg.alternatives().iter().map(|a| a.span().loc).collect();
+    let spans: Vec<u32> = agg.alternatives().iter().map(|a| a.span().loc).collect();
     assert_eq!(
         spans,
         vec![0, 3],
