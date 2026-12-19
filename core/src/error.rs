@@ -1,5 +1,7 @@
 use crate::span::Span;
+use core::cmp::Ordering;
 use core::convert::Infallible;
+use core::fmt;
 
 /// The aggregation half of an error type: how a set of failed alternatives becomes one error.
 ///
@@ -29,20 +31,60 @@ impl<S: Span> Error for ParseError<S> {
     }
 
     fn from_alternatives(cause: Vec<Self>) -> Self {
-        // Farthest failure wins: the alternative that got closest to matching is where the input
-        // actually goes wrong. `migrate` is the source's own "which position reaches further" rule
-        // and keeps `self` on a tie, so an all-tied aggregate still reports the first alternative.
-        // Reducing rather than folding from `S::default()` keeps that tie off a synthetic span.
-        let span = cause
+        // One flat list: an alternative that is itself an enum contributes its own alternatives
+        // rather than a nested aggregate. Nothing is rendered or compared by text here, since
+        // alternatives fail (and this runs) even when the parse as a whole goes on to succeed.
+        let mut alts = if cause
+            .iter()
+            .any(|c| matches!(c, ParseError::Alternatives { .. }))
+        {
+            let mut flat = Vec::with_capacity(cause.len());
+            for c in cause {
+                match c {
+                    ParseError::Alternatives { alts, .. } => flat.extend(alts.into_vec()),
+                    c => flat.push(c),
+                }
+            }
+            flat
+        } else {
+            cause
+        };
+
+        // Farthest failure wins: the alternatives all started at the same place, so the ones that
+        // got furthest are where the input actually goes wrong. Only when the source can order every
+        // position; otherwise keep them all.
+        if let Some(furthest) = furthest_span(&alts) {
+            alts.retain(|a| a.span().cmp_pos(&furthest) != Some(Ordering::Less));
+        }
+        if alts.len() == 1 {
+            return alts.pop().unwrap();
+        }
+
+        // `migrate` is the source's own "which position reaches further" rule and keeps `self` on a
+        // tie, so an all-tied aggregate reports the first alternative. Reducing rather than folding
+        // from `S::default()` keeps that tie off a synthetic span.
+        let span = alts
             .iter()
             .map(|c| c.span().clone())
             .reduce(|acc, span| acc.migrate(span))
             .unwrap_or_default();
         ParseError::Alternatives {
             span,
-            alts: cause.into_boxed_slice(),
+            alts: alts.into_boxed_slice(),
         }
     }
+}
+
+/// The span of the alternative that failed furthest in, or `None` if any two positions cannot be
+/// compared — in which case nothing may be dropped.
+fn furthest_span<S: Span>(alts: &[ParseError<S>]) -> Option<S> {
+    let mut furthest = alts.first()?.span();
+    for a in &alts[1..] {
+        if a.span().cmp_pos(furthest)? == Ordering::Greater {
+            furthest = a.span();
+        }
+    }
+    Some(furthest.clone())
 }
 
 impl Error for Infallible {
@@ -102,8 +144,17 @@ pub enum ParseError<S = ()> {
     Spacing { span: S, want_joint: bool },
     /// A literal of this kind was expected, or was malformed.
     Literal { span: S, kind: LitKind },
+    /// A [`Symbol!`](macro@crate::symbol::Symbol) or [`Token!`](macro@crate::symbol::Token) did
+    /// not match. It fails as a whole, so `span` is where the symbol would have started, however
+    /// many of its characters did match.
+    Symbol { span: S, name: SymbolName },
     /// Every alternative of an enum failed. `span` is the aggregate's position; `alts` are the
     /// individual failures, which is where the useful detail lives.
+    ///
+    /// Built by [`Error::from_alternatives`], `alts` is one flat list — an alternative that is
+    /// itself an enum contributes its own alternatives — holding only the failures that got furthest
+    /// into the input, or all of them if the span type cannot order positions
+    /// ([`Span::cmp_pos`]). When one failure is left it is returned on its own, not wrapped here.
     Alternatives { span: S, alts: Box<[Self]> },
     /// Escape hatch for a hand-written parser. The only allocating variant.
     Other(Box<str>, S),
@@ -130,6 +181,14 @@ impl<S: Span> ParseError<S> {
     pub fn literal(span: S, kind: LitKind) -> Self {
         ParseError::Literal { span, kind }
     }
+    /// The symbol that `name` writes was expected at `span`. `name` is a plain function, such as
+    /// a non-capturing closure `|f| f.write_str("let")`, so building the error allocates nothing.
+    pub fn symbol(span: S, name: fn(&mut fmt::Formatter<'_>) -> fmt::Result) -> Self {
+        ParseError::Symbol {
+            span,
+            name: SymbolName(name),
+        }
+    }
     /// The allocating escape hatch. Prefer a structured variant where one fits.
     pub fn other(span: S, message: impl Into<Box<str>>) -> Self {
         ParseError::Other(message.into(), span)
@@ -143,6 +202,7 @@ impl<S: Span> ParseError<S> {
             | ParseError::Group { span }
             | ParseError::Spacing { span, .. }
             | ParseError::Literal { span, .. }
+            | ParseError::Symbol { span, .. }
             | ParseError::Alternatives { span, .. }
             | ParseError::Other(_, span) => span,
         }
@@ -159,39 +219,168 @@ impl<S: Span> ParseError<S> {
 
 impl<S: Span> std::error::Error for ParseError<S> {}
 
-impl<S: Span> core::fmt::Display for ParseError<S> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // `()` carries no position, so skip it rather than print "()".
-        let spanned = core::any::type_name::<S>() != "()";
-        match self {
-            ParseError::Alternatives { alts, .. } => {
-                f.write_str("expected ")?;
-                for (i, a) in alts.iter().enumerate() {
-                    if i > 0 {
-                        f.write_str(if i + 1 == alts.len() { ", or " } else { ", " })?;
-                    }
-                    write!(f, "{a}")?;
-                }
-                if alts.is_empty() {
-                    f.write_str("something else")?;
-                }
-                return Ok(());
-            }
-            ParseError::Expected { what, .. } => write!(f, "expected {what}")?,
-            ParseError::Eof { .. } => f.write_str("unexpected end of input")?,
-            ParseError::Group { .. } => f.write_str("expected a delimited group")?,
-            ParseError::Spacing { want_joint, .. } => f.write_str(if *want_joint {
-                "expected no space here"
+impl<S: Span> ParseError<S> {
+    /// What this error says was expected, for the variants that name one; `None` for those that
+    /// carry a message of their own.
+    fn what(&self) -> Option<What> {
+        Some(match self {
+            ParseError::Expected { what, .. } => What::Text(what),
+            ParseError::Symbol { name, .. } => What::Symbol(*name),
+            ParseError::Group { .. } => What::Text("a delimited group"),
+            ParseError::Spacing { want_joint, .. } => What::Text(if *want_joint {
+                "no space here"
             } else {
-                "expected a space here"
-            })?,
-            ParseError::Literal { kind, .. } => write!(f, "expected {}", kind.as_str())?,
-            ParseError::Other(msg, _) => f.write_str(msg)?,
+                "a space here"
+            }),
+            ParseError::Literal { kind, .. } => What::Text(kind.as_str()),
+            ParseError::Eof { .. } | ParseError::Other(..) | ParseError::Alternatives { .. } => {
+                return None
+            }
+        })
+    }
+
+    /// The message without its position.
+    fn fmt_message(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(what) = self.what() {
+            return write!(f, "expected {what}");
         }
-        if spanned {
-            write!(f, " at {:?}", self.span())?;
+        match self {
+            ParseError::Eof { .. } => f.write_str("unexpected end of input"),
+            ParseError::Other(msg, _) => f.write_str(msg),
+            ParseError::Alternatives { alts, .. } => fmt_alternatives(alts, f),
+            _ => Ok(()),
         }
-        Ok(())
+    }
+}
+
+/// The thing an error expected, as its message names it.
+enum What {
+    Text(&'static str),
+    Symbol(SymbolName),
+}
+
+impl fmt::Display for What {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            What::Text(text) => f.write_str(text),
+            What::Symbol(name) => write!(f, "`{name}`"),
+        }
+    }
+}
+
+/// `expected A | B | C`, then any alternative that is not an expectation (end of input, a custom
+/// message) after a `;`. Nested aggregates are flattened and repeats dropped by their text, keeping
+/// the order the alternatives were tried in. Rendering is deferred to here, so a parse that fails
+/// and recovers never pays for it.
+fn fmt_alternatives<S: Span>(alts: &[ParseError<S>], f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn collect<S: Span>(
+        alts: &[ParseError<S>],
+        expected: &mut Vec<String>,
+        other: &mut Vec<String>,
+    ) {
+        for alt in alts {
+            let (list, text) = match (alt, alt.what()) {
+                (ParseError::Alternatives { alts, .. }, _) => {
+                    collect(alts, expected, other);
+                    continue;
+                }
+                (_, Some(what)) => (&mut *expected, what.to_string()),
+                (alt, None) => (&mut *other, Message(alt).to_string()),
+            };
+            if !list.contains(&text) {
+                list.push(text);
+            }
+        }
+    }
+    let (mut expected, mut other) = (Vec::new(), Vec::new());
+    collect(alts, &mut expected, &mut other);
+
+    if expected.is_empty() && other.is_empty() {
+        return f.write_str("expected something else");
+    }
+    if !expected.is_empty() {
+        write!(f, "expected {}", expected.join(" | "))?;
+    }
+    for (i, text) in other.iter().enumerate() {
+        if i > 0 || !expected.is_empty() {
+            f.write_str("; ")?;
+        }
+        f.write_str(text)?;
+    }
+    Ok(())
+}
+
+/// An error's message without its position.
+struct Message<'a, S>(&'a ParseError<S>);
+
+impl<S: Span> fmt::Display for Message<'_, S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt_message(f)
+    }
+}
+
+/// Passes writes through and remembers whether any were made, so a span that has no position to
+/// show leaves no `: ` behind.
+struct Tracked<'a, 'b> {
+    f: &'a mut fmt::Formatter<'b>,
+    wrote: bool,
+}
+
+impl fmt::Write for Tracked<'_, '_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.wrote |= !s.is_empty();
+        self.f.write_str(s)
+    }
+}
+
+/// `line:col: expected …` — the position as the span's [`fmt_pos`](Span::fmt_pos) writes it, then
+/// the message. An aggregate prints one position (the furthest any alternative reached) and one
+/// list, as in ``1:1: expected `ADD` | `SUB` | an integer literal``.
+impl<S: Span> fmt::Display for ParseError<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut pos = Tracked { f, wrote: false };
+        self.span().fmt_pos(&mut pos)?;
+        if pos.wrote {
+            f.write_str(": ")?;
+        }
+        self.fmt_message(f)
+    }
+}
+
+/// The text of the symbol a [`ParseError::Symbol`] expected, written on demand.
+///
+/// It is a function rather than a `String`, so building the error allocates nothing; the text is
+/// produced only when the error is printed. Two names are equal when they write the same text.
+#[derive(Clone, Copy)]
+pub struct SymbolName(pub fn(&mut fmt::Formatter<'_>) -> fmt::Result);
+
+impl fmt::Display for SymbolName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (self.0)(f)
+    }
+}
+
+impl fmt::Debug for SymbolName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("SymbolName")
+            .field(&self.to_string())
+            .finish()
+    }
+}
+
+impl PartialEq for SymbolName {
+    fn eq(&self, other: &Self) -> bool {
+        self.to_string() == other.to_string()
+    }
+}
+
+impl Eq for SymbolName {}
+
+/// Written as its text.
+#[cfg(feature = "serde")]
+impl serde::Serialize for SymbolName {
+    fn serialize<Ser: serde::Serializer>(&self, serializer: Ser) -> Result<Ser::Ok, Ser::Error> {
+        serializer.collect_str(self)
     }
 }
 

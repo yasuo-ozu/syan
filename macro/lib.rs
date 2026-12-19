@@ -58,6 +58,28 @@ pub fn parse_derive(input: TokenStream1) -> TokenStream1 {
 ///   positions or types, or with `group` on the group traits, instead of on the field type. See
 ///   `#[recurse]`, "Splitting a wrapper's bound".
 ///
+/// # Spacing
+///
+/// The derive calls `Emitter::write_joint` before a `#[joint]` field and `Emitter::write_alone`
+/// before an `#[alone]` one, where `#[derive(Parse)]` checks the spacing. Before any other field it
+/// calls nothing: the parser accepts a separator or none there, so the sink chooses. A `#[default]`
+/// field is not written at all.
+///
+/// What a call does is up to the sink. `syan::source::string::TextSink` writes a space only between
+/// two word characters, unless a field asks otherwise. For fields that print as shown:
+///
+/// | fields | prints |
+/// |---|---|
+/// | `x`, `=`, `1`, parsed from `x = 1` | `x=1` |
+/// | `ADD`, `r0`, `r1` | `ADD r0 r1` |
+/// | `r`, then a `#[joint]` `0` | `r0` |
+/// | `-`, then an `#[alone]` `1` | `- 1` |
+/// | a bracket `#[group]` holding a `Vec` of `1`, `2`, `3` | `[1 2 3]` |
+///
+/// The original spacing is not kept, but the parser accepts what is printed. The characters come
+/// from the leaves: `Token!`, the `chars` types and `Integer` do not print over text, so a text
+/// grammar writes `Unparse` for its own leaves, with `write_joint` between a leaf's characters.
+///
 /// As for `Parse`, a **mutually recursive** AST needs `#[recurse]` on the enclosing module — the
 /// per-field bounds synthesized here would otherwise make each impl conditional on its sibling's.
 #[proc_macro_error]

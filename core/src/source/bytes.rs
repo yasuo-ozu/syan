@@ -123,13 +123,13 @@ macro_rules! impl_parse_for_byte {
                     stream: &mut __S,
                 ) -> Result<Self, Self::Error> {
                     // Every symbol in the table is ASCII, so it is exactly one byte.
-                    let want = crate::symbol::chars::$name.to_string().chars().next().unwrap() as u32;
+                    let want = crate::symbol::chars::$name::CHAR as u32;
                     match stream.next() {
                         Some(WithSpan { slot: b, .. }) if u32::from(b) == want => Ok(Default::default()),
                         Some(atom) => {
                             let span = atom.span.clone();
                             stream.push(atom);
-                            Err(ParseError::expected(span, concat!("the byte `", stringify!($name), "`")))
+                            Err(ParseError::expected(span, crate::symbol::chars::$name::QUOTED))
                         }
                         None => Err(ParseError::eof(Sp::default())),
                     }
