@@ -16,9 +16,9 @@ pub use super::string::Span;
 struct SpannedBytes<'a> {
     src: &'a [u8],
     idx: usize,
-    line: usize,
-    col: usize,
-    loc: usize,
+    line: u32,
+    col: u32,
+    loc: u32,
 }
 
 impl Iterator for SpannedBytes<'_> {
@@ -27,11 +27,7 @@ impl Iterator for SpannedBytes<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         let b = *self.src.get(self.idx)?;
         self.idx += 1;
-        let span = Span {
-            line: self.line,
-            col: self.col,
-            loc: self.loc,
-        };
+        let span = Span::at(self.line, self.col, self.loc);
         if b == b'\n' {
             self.line += 1;
             self.col = 1;

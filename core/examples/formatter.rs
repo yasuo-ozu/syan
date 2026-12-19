@@ -117,9 +117,9 @@ struct Out<'a> {
 
 impl Out<'_> {
     /// Emit every comment that stood before `loc`.
-    fn flush(&mut self, loc: usize) {
+    fn flush(&mut self, loc: u32) {
         while let Some(&(start, end, line)) = self.cs.get(self.next) {
-            if start >= loc {
+            if start >= loc as usize {
                 break;
             }
             self.next += 1;
@@ -142,7 +142,7 @@ impl Out<'_> {
         }
     }
 
-    fn token(&mut self, loc: usize, text: &str) {
+    fn token(&mut self, loc: u32, text: &str) {
         self.flush(loc);
         self.pad();
         self.buf.push_str(text);
@@ -186,7 +186,7 @@ fn format(src: &str) -> Result<String, String> {
     };
     expr(&e, &mut o);
     // Anything after the last token.
-    o.flush(src.len());
+    o.flush(src.len() as u32);
     Ok(o.buf.trim_end().to_string())
 }
 

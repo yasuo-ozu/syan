@@ -16,6 +16,18 @@ pub type SpanOf<Atom> = <Atom as Spanned>::Span;
 pub trait Span: Clone + core::fmt::Debug + Default {
     /// Widens `self` to also cover `other`, called once per atom as a parser consumes input.
     fn migrate(self, other: Self) -> Self;
+
+    /// Picks whichever of the two reaches further into the input, keeping `self` on a tie.
+    ///
+    /// [`ParseError`](crate::error::ParseError) uses this to report the alternative that got
+    /// furthest. It is not [`migrate`](Self::migrate): the union of two alternatives starts at the
+    /// one that got least far.
+    ///
+    /// The default is `migrate`, which suits a span with no position (`()`) or one that cannot be
+    /// compared (a `proc_macro2::Span`).
+    fn farthest(self, other: Self) -> Self {
+        self.migrate(other)
+    }
 }
 
 impl Span for () {
@@ -31,6 +43,14 @@ where
             (None, rhs) => rhs,
             (Some(lhs), None) => Some(lhs),
             (Some(lhs), Some(rhs)) => Some(lhs.migrate(rhs)),
+        }
+    }
+
+    fn farthest(self, other: Self) -> Self {
+        match (self, other) {
+            (None, rhs) => rhs,
+            (Some(lhs), None) => Some(lhs),
+            (Some(lhs), Some(rhs)) => Some(lhs.farthest(rhs)),
         }
     }
 }
@@ -57,7 +77,9 @@ impl<T: Spanned> Spanned for &'_ mut T {
 /// A value paired with the span of the input it was parsed from.
 ///
 /// Wrap a field in this when the value's own type carries no position — parsing a
-/// `WithSpan<T, S>` parses a `T` and records the span of everything it consumed.
+/// `WithSpan<T, S>` parses a `T` and records the span of everything it consumed. Each atom's span
+/// is folded in with [`Span::migrate`], so on the text source a word covers its first character to
+/// its last.
 #[derive(Default, Clone, Debug)]
 #[implement]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

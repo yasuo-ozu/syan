@@ -63,6 +63,10 @@ assert_eq!((a.eq.span.line, a.eq.span.col, a.eq.span.loc), (1, 3, 2));
 You get a named struct, not a tuple, and spans come with it. The span is a type parameter, so one
 node serves both text and a `TokenStream`.
 
+A text span is a range: `line`/`col`/`loc` are its first character and `end_line`/`end_col`/
+`end_loc` its last, inclusive. Both tokens above are one character long, so the two ends are the
+same; a four-letter keyword at column 3 has `col == 3` and `end_col == 6`.
+
 `Integer` and the other literal types (`Float`, `Str`, `Char`, …) live in the companion crate
 [`syan-literal`](https://docs.rs/syan-literal), which you add beside `syan`.
 
@@ -296,11 +300,12 @@ until you print it.
   The literal types take `syan-literal`'s own `serde` feature.
 
   The encoding is a faithful image of the tree: every punctuation ZST becomes `{"slot":null,
-  "span":{…}}`, every span `{line,col,loc}`, every enum externally tagged. That round-trips, which is
-  what storage and transport need. It is *not* a shape anything renders — a viewer wants one uniform
-  node with the punctuation dropped, which is a lossy projection only your grammar can define, so it
-  cannot carry `Deserialize`. A type gets one `Serialize` impl: derive it for persistence, and write
-  a display encoding as a wrapper (`Dump<'a, T>(&'a T)`) if you need one.
+  "span":{…}}`, every text span `{line,col,loc,end_line,end_col,end_loc}`, every enum externally
+  tagged. That round-trips, which is what storage and transport need. It is *not* a shape anything
+  renders — a viewer wants one uniform node with the punctuation dropped, which is a lossy
+  projection only your grammar can define, so it cannot carry `Deserialize`. A type gets one
+  `Serialize` impl: derive it for persistence, and write a display encoding as a wrapper
+  (`Dump<'a, T>(&'a T)`) if you need one.
 
   A node spelled with `Token!`/`Symbol!` needs `#[serde(bound(..))]`, because serde cannot infer
   bounds through a type macro — see the [`Token!`](https://docs.rs/syan/latest/syan/symbol/macro.Token.html)

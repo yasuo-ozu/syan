@@ -1,6 +1,7 @@
-//! Does a `#[recurse]` cycle's `Spanned` fold INCLUDE the recursive child, or silently drop it?
-//! `migrate` on the string source keeps the LARGEST `loc`, so a span covering the nested child has a
-//! strictly larger `loc` than one that stops at the parent's own leaf token.
+//! Does a `#[recurse]` cycle's `Spanned` fold include the recursive child, or drop it?
+//! `migrate` on the string source widens, so a span that covers the nested child ends further on (a
+//! larger `end_loc`) than one that stops at the parent's own token. Both start at the parent's first
+//! atom, so the end is what tells them apart.
 use syan::parse::Parse;
 use syan::source::string::Stream;
 use syan::span::Spanned;
@@ -25,14 +26,15 @@ fn recursive_child_is_included_in_span_fold() {
     let deep: ast::Expr = Parse::parse(Stream::new("---+".to_string())).unwrap();
     let shallow: ast::Expr = Parse::parse(Stream::new("+".to_string())).unwrap();
 
-    let (deep_loc, shallow_loc) = (deep.span().loc, shallow.span().loc);
+    let (deep_end, shallow_end) = (deep.span().end_loc, shallow.span().end_loc);
 
     // If the recursive child were dropped from the fold, `deep` would report only its own leading
-    // `-` (loc 0) and be indistinguishable from the one-token parse.
+    // `-` and end at loc 0, indistinguishable from the one-token parse.
     assert!(
-        deep_loc > shallow_loc,
-        "deep.span().loc = {deep_loc} must exceed shallow.span().loc = {shallow_loc} — \
+        deep_end > shallow_end,
+        "deep.span().end_loc = {deep_end} must exceed shallow.span().end_loc = {shallow_end} — \
          otherwise the recursive child is dropped from the span fold"
     );
-    assert_eq!(deep_loc, 3, "the span should reach the final `+` at loc 3");
+    assert_eq!(deep_end, 3, "the span should reach the final `+` at loc 3");
+    assert_eq!(deep.span().loc, 0, "and still start at the leading `-`");
 }

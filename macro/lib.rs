@@ -89,7 +89,12 @@ pub fn unparse(input: TokenStream1) -> TokenStream1 {
 ///   `#[recurse]`, "Splitting a wrapper's bound".
 ///
 /// Every folded field gets a `FieldTy: Spanned<Span = __Syan_Span>` predicate, which is what pins the
-/// invented span param. As for `Parse`/`Unparse`, a mutually recursive AST needs `#[recurse]`.
+/// invented span param. Only field types are bounded, not the node's type parameters, so a
+/// span-generic node such as `struct Pair<S> { open: WithSpan<_, S>, .. }` needs no bound on `S`.
+/// As for `Parse`/`Unparse`, a mutually recursive AST needs `#[recurse]`.
+///
+/// `Span::migrate` widens, so on the text source the span runs from the node's first atom to its
+/// last.
 #[proc_macro_error]
 #[proc_macro_derive(Spanned, attributes(group, syan, joint, alone, propagate))]
 pub fn spanned(input: TokenStream1) -> TokenStream1 {

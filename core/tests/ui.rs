@@ -586,7 +586,7 @@ mod recurse_propagate_group_no_content {
 ///
 /// Not affected: the ranked engine, a `#[group(..)]` holder (whose bounds name `GroupAngle<(), S>`
 /// only), and a group whose content is a leaf. `GroupBracket` fails the same way. Writing the bound
-/// in a where-clause as well works round it (`group_angle.rs`).
+/// in a where-clause instead works round it (`group_angle.rs`).
 #[subcrate(
     ::syan,
     ::syan_literal,

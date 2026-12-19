@@ -94,26 +94,6 @@ pub(crate) fn strip_param_defaults(params: &mut Punctuated<GenericParam, Token![
     }
 }
 
-/// For each **unbounded** type param of `generics`, add `T: Spanned<Span = #tp_span>` to
-/// `where_predicates` — the `Spanned` derive's per-param bound (pinning every param's span to the impl's
-/// invented span type). A param that already carries bounds is left to the user. Only the `Spanned`
-/// derive needs this (the `Parse`/`Unparse` derives synthesize their per-field bounds directly).
-pub(crate) fn add_spanned_param_predicates(
-    where_predicates: &mut Punctuated<WherePredicate, Token![,]>,
-    generics: &Generics,
-    syan: &Path,
-    tp_span: &Ident,
-) {
-    for param in &generics.params {
-        if let GenericParam::Type(type_param) = param {
-            if type_param.bounds.is_empty() {
-                let ty = &type_param.ident;
-                where_predicates.push(parse_quote!(#ty: #syan::span::Spanned<Span = #tp_span>));
-            }
-        }
-    }
-}
-
 /// Append the user-written where-clause predicates (if any) onto the macro-synthesized
 /// `where_predicates`, so the generated impl carries both the synthesized bounds and the user's
 /// own bounds (otherwise a `where`-clause is dropped and the Self type fails well-formedness).

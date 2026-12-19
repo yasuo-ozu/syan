@@ -30,13 +30,14 @@ impl<S: Span> Error for ParseError<S> {
 
     fn from_alternatives(cause: Vec<Self>) -> Self {
         // Farthest failure wins: the alternative that got closest to matching is where the input
-        // actually goes wrong. `migrate` is the source's own "which position reaches further" rule
+        // actually goes wrong. `farthest` is the source's own "which position reaches further" rule
         // and keeps `self` on a tie, so an all-tied aggregate still reports the first alternative.
         // Reducing rather than folding from `S::default()` keeps that tie off a synthetic span.
+        // Not `migrate`: that widens, and the union starts at the alternative that got least far.
         let span = cause
             .iter()
             .map(|c| c.span().clone())
-            .reduce(|acc, span| acc.migrate(span))
+            .reduce(|acc, span| acc.farthest(span))
             .unwrap_or_default();
         ParseError::Alternatives {
             span,

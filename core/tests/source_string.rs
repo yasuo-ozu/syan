@@ -3,49 +3,63 @@ use syan::source::string::{Span, Stream};
 use syan::span::{Span as SpanTrait, WithSpan};
 use syan::symbol::{chars, Symbol};
 
+/// `migrate` covers both, in either order: the earlier start and the later end.
 #[test]
 fn test_span_migrate() {
-    let span1 = Span {
-        line: 1,
-        col: 5,
-        loc: 5,
-    };
-    let span2 = Span {
-        line: 2,
-        col: 3,
-        loc: 10,
-    };
+    let span1 = Span::at(1, 5, 5);
+    let span2 = Span::at(2, 3, 10);
 
-    // migrate should prefer the span with higher loc
-    let result = span1.clone().migrate(span2.clone());
-    assert_eq!(result.line, 2);
-    assert_eq!(result.col, 3);
-    assert_eq!(result.loc, 10);
-
-    let result = span2.migrate(span1);
-    assert_eq!(result.line, 2);
-    assert_eq!(result.col, 3);
-    assert_eq!(result.loc, 10);
+    for result in [
+        span1.clone().migrate(span2.clone()),
+        span2.clone().migrate(span1.clone()),
+    ] {
+        assert_eq!(
+            (result.line, result.col, result.loc),
+            (1, 5, 5),
+            "the start"
+        );
+        assert_eq!(
+            (result.end_line, result.end_col, result.end_loc),
+            (2, 3, 10),
+            "the end"
+        );
+    }
 }
 
+/// The unset span is no position, so `migrate` ignores it. The derived `Spanned` fold starts from it.
 #[test]
-fn test_span_migrate_equal_loc() {
-    let span1 = Span {
-        line: 1,
-        col: 5,
-        loc: 10,
-    };
-    let span2 = Span {
-        line: 2,
-        col: 3,
-        loc: 10,
-    };
+fn test_span_migrate_with_the_unset_span() {
+    let real = Span::at(3, 7, 42);
+    for result in [
+        Span::default().migrate(real.clone()),
+        real.clone().migrate(Span::default()),
+    ] {
+        assert_eq!((result.line, result.col, result.loc), (3, 7, 42));
+        assert_eq!(
+            (result.end_line, result.end_col, result.end_loc),
+            (3, 7, 42)
+        );
+    }
+    assert!(Span::default().is_unset());
+    assert!(!real.is_unset());
+}
 
-    // When loc is equal, should prefer the first span
-    let result = span1.clone().migrate(span2);
-    assert_eq!(result.line, 1);
-    assert_eq!(result.col, 5);
-    assert_eq!(result.loc, 10);
+/// `farthest` keeps the one that got further, and the first on a tie. `ParseError` uses it.
+#[test]
+fn test_span_farthest() {
+    let span1 = Span::at(1, 5, 5);
+    let span2 = Span::at(2, 3, 10);
+    assert_eq!(span1.clone().farthest(span2.clone()).loc, 10);
+    assert_eq!(span2.farthest(span1).loc, 10);
+
+    let a = Span::at(1, 5, 10);
+    let b = Span::at(2, 3, 10);
+    assert_eq!(
+        a.clone().farthest(b.clone()).col,
+        5,
+        "a tie keeps the first"
+    );
+    assert_eq!(b.farthest(a).col, 3);
 }
 
 #[test]
@@ -110,11 +124,7 @@ fn test_stream_push() {
 
     let pushed_atom = WithSpan {
         slot: 'a',
-        span: Span {
-            line: 1,
-            col: 0,
-            loc: 0,
-        },
+        span: Span::at(1, 0, 0),
     };
 
     stream.push(pushed_atom);

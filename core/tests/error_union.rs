@@ -54,12 +54,8 @@ impl Parse<Atom> for Bang {
 /// Compiles only if `T` parses the text source and fails with `E`.
 fn error_is<T: Parse<Atom, Error = E>, E>() {}
 
-fn at(loc: usize) -> Span {
-    Span {
-        line: 1,
-        col: loc + 1,
-        loc,
-    }
+fn at(loc: u32) -> Span {
+    Span::at(1, loc + 1, loc)
 }
 
 #[test]
