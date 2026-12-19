@@ -62,6 +62,10 @@ impl From<Span> for Option<proc_macro2::Span> {
 /// Wrapper around proc_macro2::TokenStream that implements syan's ParseStream trait
 pub struct Stream {
     tape: Tape<proc_macro2::token_stream::IntoIter>,
+    /// Where the stream is once its tokens run out: the closing delimiter of the group it reads the
+    /// inside of, or else the last token it served.
+    end: Option<proc_macro2::Span>,
+    last: Option<proc_macro2::Span>,
     /// Spacing of the last atom served — read by `skip_sep`, so it is *derived* state that must be
     /// restored alongside the tape, via the parallel `joint_saves` stack.
     is_joint: bool,
@@ -73,6 +77,8 @@ impl Stream {
     pub fn new(tokens: proc_macro2::TokenStream) -> Self {
         Self {
             tape: Tape::new(tokens.into_iter()),
+            end: None,
+            last: None,
             is_joint: false,
             joint_saves: Vec::new(),
         }
@@ -81,10 +87,12 @@ impl Stream {
 
 impl ParseStream for Stream {
     type Atom = proc_macro2::TokenTree;
+    type Span = Span;
     type Error = core::convert::Infallible;
 
     fn next(&mut self) -> Option<Self::Atom> {
         let token = self.tape.next()?;
+        self.last = Some(token.span());
         self.is_joint = match token {
             proc_macro2::TokenTree::Punct(ref punct) => {
                 punct.spacing() == proc_macro2::Spacing::Joint
@@ -100,6 +108,17 @@ impl ParseStream for Stream {
 
     fn push(&mut self, atom: Self::Atom) {
         self.tape.push(atom)
+    }
+
+    fn span(&mut self) -> Self::Span {
+        match self.tape.peek() {
+            Some(token) => token.span().into(),
+            None => self
+                .end
+                .or(self.last)
+                .unwrap_or_else(proc_macro2::Span::call_site)
+                .into(),
+        }
     }
 
     fn checkpoint_raw(&mut self) -> u64 {
@@ -137,6 +156,7 @@ impl From<proc_macro2::TokenStream> for Stream {
 
 impl crate::parse::into_parse_stream::IntoParseStream for proc_macro2::TokenStream {
     type Atom = proc_macro2::TokenTree;
+    type Span = Span;
     type Output = Stream;
 
     fn into_parse_stream(self) -> Self::Output {
@@ -183,10 +203,12 @@ impl crate::parse::unparse::Emitter<proc_macro2::TokenTree> for proc_macro2::Tok
     }
 }
 
-impl<T: Default + core::fmt::Display> Parse<proc_macro2::TokenTree> for Symbol<T> {
+impl<T: Default + core::fmt::Display> Parse<proc_macro2::TokenTree, Span> for Symbol<T> {
     type Error = ParseError<Span>;
 
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
+    fn parse_stream<
+        __S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree, Span = Span>,
+    >(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         match stream.next() {
@@ -203,7 +225,7 @@ impl<T: Default + core::fmt::Display> Parse<proc_macro2::TokenTree> for Symbol<T
                 stream.push(token);
                 Err(ParseError::expected(__span, "a symbol"))
             }
-            None => Err(ParseError::eof(Span::default())),
+            None => Err(ParseError::eof(stream.span())),
         }
     }
 }
@@ -226,15 +248,16 @@ impl<T: Default + core::fmt::Display> Unparse<proc_macro2::TokenTree> for Symbol
 macro_rules! impl_for_group {
     ($($t0:ident $(:: $t:ident)*, $delim:path),* $(,)?) => {
         $(
-            impl<T: Parse<proc_macro2::TokenTree>> Parse<proc_macro2::TokenTree> for $t0 $(::$t)*<T, Span> {
+            impl<T: Parse<proc_macro2::TokenTree, Span>> Parse<proc_macro2::TokenTree, Span> for $t0 $(::$t)*<T, Span> {
                 type Error = ParseError<Span>;
 
-                fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
+                fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree, Span = Span>>(
                     stream: &mut __S,
                 ) -> Result<Self, Self::Error> {
                     match stream.next() {
                         Some(proc_macro2::TokenTree::Group(group)) if group.delimiter() == $delim => {
                             let mut inner_stream = Stream::new(group.stream());
+                            inner_stream.end = Some(group.span_close());
                             let slot = T::parse_stream(&mut inner_stream).map_err(Into::into)?;
                             Ok(Group {
                                 open: WithSpan { span: group.span_open().into(), slot: Default::default() },
@@ -247,18 +270,18 @@ macro_rules! impl_for_group {
                             stream.push(token);
                             Err(ParseError::group(__span))
                         }
-                        None => Err(ParseError::eof(Span::default())),
+                        None => Err(ParseError::eof(stream.span())),
                     }
                 }
             }
 
-            impl GroupedParse<proc_macro2::TokenTree> for $t0 $(::$t)*<(), Span> {
+            impl GroupedParse<proc_macro2::TokenTree, Span> for $t0 $(::$t)*<(), Span> {
                 fn parse_holder<T, __S>(stream: &mut __S) -> Result<(T, Self), ParseError<Span>>
                 where
-                    T: Parse<proc_macro2::TokenTree>,
-                    __S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>,
+                    T: Parse<proc_macro2::TokenTree, Span>,
+                    __S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree, Span = Span>,
                 {
-                    <$t0 $(::$t)*<T, Span> as Parse<proc_macro2::TokenTree>>::parse_stream(stream)
+                    <$t0 $(::$t)*<T, Span> as Parse<proc_macro2::TokenTree, Span>>::parse_stream(stream)
                         .map(|group| crate::nested::group::Grouped::replace_slot(group, ()))
                 }
             }

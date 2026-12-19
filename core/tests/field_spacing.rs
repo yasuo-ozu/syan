@@ -73,7 +73,7 @@ mod over_tokens {
 
     type Tokens = syan::source::proc_macro2::Span;
 
-    fn parse<T: Parse<proc_macro2::TokenTree>>(src: &str) -> bool {
+    fn parse<T: Parse<proc_macro2::TokenTree, Tokens>>(src: &str) -> bool {
         let ts: proc_macro2::TokenStream = src.parse().unwrap();
         T::parse(ts).is_ok()
     }

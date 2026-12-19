@@ -9,7 +9,7 @@
 //! `#[recurse]` engines.
 //!
 //! `Unparse` runs on the token source only. The delimiters are `Symbol`s, and a `Symbol` is
-//! `Unparse` over a text atom only if the atom is `From<String>`, which `WithSpan<char, Span>` is
+//! `Unparse` over a text atom only if the atom is `From<String>`, which `char` is
 //! not. So no `GroupAngle` is `Unparse` over text. The derived `Unparse` impls below still compile;
 //! they just do not apply to the text atom.
 
@@ -17,7 +17,7 @@ use syan::error::ParseError;
 use syan::nested::group::GroupAngle;
 use syan::parse::Parse;
 use syan::source::string::Span;
-use syan::span::{Spanned, WithSpan};
+use syan::span::Spanned;
 use syan_literal::Integer;
 
 /// A node written back as the text it was read from, without the spaces.
@@ -228,8 +228,8 @@ render!(propagated_structural, items.slot);
 /// Parse each source as a `List` and an `Item` and check what was read, on the text source.
 fn text_cycle<L, I>()
 where
-    L: Parse<WithSpan<char, Span>> + Render + Spanned<Span = Span>,
-    I: Parse<WithSpan<char, Span>> + Render + Spanned<Span = Span>,
+    L: Parse<char, Span> + Render + Spanned<Span = Span>,
+    I: Parse<char, Span> + Render + Spanned<Span = Span>,
     L::Error: std::fmt::Debug,
     I::Error: std::fmt::Debug,
 {
@@ -387,8 +387,8 @@ mod tokens {
     /// Parse each source as a `List` and an `Item`, check what was read, and write it back.
     fn token_cycle<L, I>()
     where
-        L: Parse<TokenTree> + Unparse<TokenTree> + Render + Spanned<Span = Span>,
-        I: Parse<TokenTree> + Unparse<TokenTree> + Render + Spanned<Span = Span>,
+        L: Parse<TokenTree, Span> + Unparse<TokenTree> + Render + Spanned<Span = Span>,
+        I: Parse<TokenTree, Span> + Unparse<TokenTree> + Render + Spanned<Span = Span>,
         L::Error: std::fmt::Debug,
         I::Error: std::fmt::Debug,
     {

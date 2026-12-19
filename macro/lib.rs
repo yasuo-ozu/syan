@@ -251,13 +251,13 @@ pub fn symbol(input: TokenStream1) -> TokenStream1 {
 /// ```
 ///
 /// in a fixed order: members as declared, each one's own fields in order, then its `#[group]`
-/// contents, each leaf once. **`ParseError<SpanOf<A>>` leads the fold** when the cycle can fail with
+/// contents, each leaf once. **`ParseError<..>` leads the fold** when the cycle can fail with
 /// a `ParseError` no leaf accounts for: a `#[joint]` or `#[alone]` field, a `#[group]` holder, a
 /// `#[propagate(group)]` field, or a member inside a wrapper whose error is fixed to `ParseError`
 /// (a tuple of two or more, a group, `Joint`, `Unordered`, or any wrapper but `Box`, `Vec`,
 /// `VecDeque`, `HashSet`, `BTreeSet`, `[T; N]`, `Attempt`, `WithSpan`, `Option`, `Result`,
 /// `PhantomData` and `Punctuated`). A cycle with no leaves keeps the universal
-/// `ParseError<SpanOf<A>>`.
+/// `ParseError<..>`.
 ///
 /// The body runs over `U` throughout: a field whose type is a leaf has its error lifted along the
 /// fold (`UnionWith::use_right` at its own step, `use_left` after), and every other field's error,

@@ -318,7 +318,7 @@ impl Expansion {
             return;
         };
         let (_, parse_path) = parse;
-        let parse_bound = quote!(#parse_path<__SyanMacro_Atom>).to_string();
+        let parse_bound = quote!(#parse_path<__SyanMacro_Atom, __SyanMacro_Span>).to_string();
         let members: HashSet<String> = self.cycle_graph.nodes().map(|n| n.to_string()).collect();
         let component = strongly_connected_components(cycles);
         let parse_derives = || {
@@ -793,7 +793,7 @@ fn make_natural_item(item: &Item) -> Item {
 //    — with the FULLY QUALIFIED trait path. That spelling is the signal: decycle treats a
 //    crate-rooted or absolute reference as the caller's "this is an ordinary premise, not an edge"
 //    opt-out and leaves it alone, while a bare single-segment reference is a cycle edge to contract.
-//    So `Integer: ::syan::parse::parse::Parse<A>` and `__SyanMacro_Atom: ::syan::span::Spanned`
+//    So `Integer: ::syan::parse::parse::Parse<A>` and `__SyanMacro_Span: ::syan::span::Span`
 //    survive untouched, with no supertrait-alias laundering.
 // (There used to be a third rewrite here: every field-parse call's stream argument was wrapped in
 // `syan::parse::erase(…)`, because the growth was in the *stream type* — `&mut &mut …`, one layer per

@@ -1,20 +1,16 @@
 //! Source positions: the [`Span`] trait, the [`Spanned`] trait for values that carry one, and
 //! [`WithSpan`] for attaching one to a value that has none of its own.
 
-use crate::parse::{IntoParseStream, Parse, ParseStream, Unparse};
+use crate::parse::{Parse, Unparse};
 use newer_type::{implement, traits};
 pub use syan_macro::Spanned;
-
-/// The span type an atom carries — `ParseError<SpanOf<Atom>>` is the error type of any parser over
-/// `Atom`, so this alias keeps those signatures readable.
-pub type SpanOf<Atom> = <Atom as Spanned>::Span;
 
 /// A source position that can grow to cover more input.
 ///
 /// Implement it for your source's position type; `()` and `Option<S>` already implement it, so use
 /// `()` when you want no span tracking at all.
 pub trait Span: Clone + core::fmt::Debug + Default {
-    /// Widens `self` to also cover `other`, called once per atom as a parser consumes input.
+    /// Widens `self` to also cover `other`.
     fn migrate(self, other: Self) -> Self;
 }
 
@@ -57,7 +53,7 @@ impl<T: Spanned> Spanned for &'_ mut T {
 /// A value paired with the span of the input it was parsed from.
 ///
 /// Wrap a field in this when the value's own type carries no position — parsing a
-/// `WithSpan<T, S>` parses a `T` and records the span of everything it consumed.
+/// `WithSpan<T, S>` parses a `T` and records the span of the stream where the `T` starts.
 #[derive(Default, Clone, Debug)]
 #[implement]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -94,78 +90,25 @@ where
     }
 }
 
-impl<Atom: Spanned, T> Parse<Atom> for WithSpan<T, Atom::Span>
+impl<Atom, S: Span, T> Parse<Atom, S> for WithSpan<T, S>
 where
-    T: Parse<Atom>,
+    T: Parse<Atom, S>,
 {
     type Error = T::Error;
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
+    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
-        // The accumulator starts empty rather than at `S::default()`: a default span is a real
-        // value that `migrate` has to compare against, and a source whose `migrate` breaks ties
-        // toward `self` would then discard the first atom's span.
-        struct SubStream<Slot, S>(Slot, Option<S>);
-
-        impl<Slot, Atom, S: Span> ParseStream for SubStream<Slot, S>
-        where
-            Slot: ParseStream<Atom = Atom>,
-            Atom: Spanned<Span = S>,
-        {
-            type Atom = Atom;
-            type Error = Slot::Error;
-
-            fn next(&mut self) -> Option<Self::Atom> {
-                if let Some(atom) = self.0.next() {
-                    let span = atom.span();
-                    self.1 = Some(match self.1.take() {
-                        Some(acc) => acc.migrate(span),
-                        None => span,
-                    });
-                    Some(atom)
-                } else {
-                    None
-                }
-            }
-
-            fn peek(&mut self) -> Option<&Self::Atom> {
-                self.0.peek()
-            }
-
-            fn push(&mut self, token: Self::Atom) {
-                self.0.push(token)
-            }
-
-            // Known limitation: the accumulated span in `self.1` is NOT restored by a rollback, so
-            // a failed inner attempt leaves the span over-extended. A fix would save
-            // `(inner_raw, span)` on a side stack, as `source::proc_macro2::Stream` does for
-            // `is_joint`.
-            fn checkpoint_raw(&mut self) -> u64 {
-                self.0.checkpoint_raw()
-            }
-
-            fn rollback_raw(&mut self, raw: u64) {
-                self.0.rollback_raw(raw)
-            }
-
-            fn commit_raw(&mut self, raw: u64) {
-                self.0.commit_raw(raw)
-            }
-
-            fn get_error(&mut self) -> Result<(), Self::Error> {
-                self.0.get_error()
-            }
-
-            fn skip_sep(&mut self) -> bool {
-                self.0.skip_sep()
-            }
-        }
-        let mut stream = SubStream(stream.into_parse_stream(), None);
-        let slot = T::parse_stream(&mut stream)?;
-        Ok(WithSpan {
-            slot,
-            span: stream.1.unwrap_or_default(),
-        })
+        // Where `T` starts: past any separator, skipped in a transaction that is always rolled
+        // back, so `T` still sees the stream exactly as it was handed over.
+        let span = match stream.dup(|stream| {
+            stream.skip_sep();
+            Err::<core::convert::Infallible, S>(stream.span())
+        }) {
+            Ok(never) => match never {},
+            Err(span) => span,
+        };
+        let slot = T::parse_stream(&mut *stream)?;
+        Ok(WithSpan { slot, span })
     }
 }
 

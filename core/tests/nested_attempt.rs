@@ -18,7 +18,7 @@ fn method_attempt_wraps_value() {
         suffix: None,
     };
     // `Integer` parses from several atom types, so name the one whose `attempt()` this is.
-    let a: Attempt<Integer> = Parse::<proc_macro2::TokenTree>::attempt(int);
+    let a: Attempt<Integer> = Parse::<proc_macro2::TokenTree, _>::attempt(int);
     assert_eq!(a.value, "5"); // via `Deref`
 }
 

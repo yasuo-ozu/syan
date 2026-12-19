@@ -7,7 +7,6 @@
 use super::Integer;
 use syan::error::ParseError;
 use syan::parse::Parse;
-use syan::span::WithSpan;
 
 /// Longest first, so `u128` is not mistaken for `u1` followed by `28`.
 const INT_SUFFIXES: &[&str] = &[
@@ -16,21 +15,21 @@ const INT_SUFFIXES: &[&str] = &[
 
 macro_rules! impl_integer_for_text_atom {
     ($slot:ty, $as_char:expr) => {
-        impl<Sp: syan::span::Span> Parse<WithSpan<$slot, Sp>> for Integer {
+        impl<Sp: syan::span::Span> Parse<$slot, Sp> for Integer {
             type Error = ParseError<Sp>;
 
             fn parse_stream<
-                __S: syan::parse::parse_stream::ParseStream<Atom = WithSpan<$slot, Sp>>,
+                __S: syan::parse::parse_stream::ParseStream<Atom = $slot, Span = Sp>,
             >(
                 stream: &mut __S,
             ) -> Result<Self, Self::Error> {
                 let as_char: fn(&$slot) -> char = $as_char;
-                let span = stream.peek().map(|a| a.span.clone()).unwrap_or_default();
+                let span = stream.span();
 
                 let mut value = String::new();
                 let mut taken = Vec::new();
                 let mut digits = 0usize;
-                while let Some(c) = stream.peek().map(|a| as_char(&a.slot)) {
+                while let Some(c) = stream.peek().map(as_char) {
                     if c.is_ascii_digit() {
                         digits += 1;
                     } else if c != '_' {
@@ -51,7 +50,7 @@ macro_rules! impl_integer_for_text_atom {
                 // otherwise it belongs to whatever the grammar expects next.
                 let mut tail = String::new();
                 let mut tail_atoms = Vec::new();
-                while let Some(c) = stream.peek().map(|a| as_char(&a.slot)) {
+                while let Some(c) = stream.peek().map(as_char) {
                     if !c.is_ascii_alphanumeric() {
                         break;
                     }

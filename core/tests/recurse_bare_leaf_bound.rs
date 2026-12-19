@@ -23,7 +23,7 @@ mod ast {
     #[derive(Parse, Unparse)]
     pub enum Expr<S>
     where
-        Integer: Parse<proc_macro2::TokenTree>, // ← bare `Parse`, user-written
+        Integer: Parse<proc_macro2::TokenTree, syan::source::proc_macro2::Span>, // ← bare `Parse`
     {
         Cons(Integer, Box<Expr<S>>),
         Nil(Integer, PhantomData<S>),

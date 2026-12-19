@@ -1,11 +1,10 @@
 //! Parsing straight from a [`String`], one [`char`] per atom.
 //!
-//! The atom type is [`WithSpan<char, Span>`](WithSpan), so every character carries the line and
-//! column it came from. Reach for this when the input is plain text rather than Rust tokens.
+//! The atom type is plain `char`; the stream reports the line and column of its cursor as its
+//! [`ParseStream::span`]. Reach for this when the input is plain text rather than Rust tokens.
 
 use crate::error::ParseError;
 use crate::parse::{IntoParseStream, Parse, ParseStream, Tape};
-use crate::span::WithSpan;
 use core::convert::Infallible;
 
 /// Where a `char` sits in the source text.
@@ -28,6 +27,14 @@ impl crate::span::Span for Span {
     }
 }
 
+/// A character, where it is, and its byte offset into the source.
+#[derive(Clone)]
+struct Located {
+    slot: char,
+    span: Span,
+    byte: usize,
+}
+
 /// Walks the source text one `char` at a time, attaching the position it was at. Owns the `String`
 /// and indexes into it rather than collecting up front, which is what lets a checkpoint be a plain
 /// index.
@@ -40,10 +47,11 @@ struct SpannedChars {
 }
 
 impl Iterator for SpannedChars {
-    type Item = WithSpan<char, Span>;
+    type Item = Located;
 
     fn next(&mut self) -> Option<Self::Item> {
         let ch = self.src[self.byte..].chars().next()?;
+        let byte = self.byte;
         self.byte += ch.len_utf8();
         let span = Span {
             line: self.line,
@@ -57,7 +65,11 @@ impl Iterator for SpannedChars {
             self.col += 1;
         }
         self.loc += 1;
-        Some(WithSpan { slot: ch, span })
+        Some(Located {
+            slot: ch,
+            span,
+            byte,
+        })
     }
 }
 
@@ -75,22 +87,71 @@ impl Stream {
             loc: 0,
         }))
     }
+
+    /// The position of the cursor, with its byte offset.
+    fn front(&mut self) -> (Span, usize) {
+        if let Some(next) = self.0.peek() {
+            return (next.span.clone(), next.byte);
+        }
+        // `peek` found nothing, so the iterator has run out and its position is the end.
+        let end = self.0.get_ref();
+        let span = Span {
+            line: end.line,
+            col: end.col,
+            loc: end.loc,
+        };
+        (span, end.byte)
+    }
+}
+
+/// The position of the character just before `byte`, given that `byte` is at `span`; `None` at the
+/// start of the text.
+fn step_back(src: &str, span: &Span, byte: usize) -> Option<(Span, usize)> {
+    let prev = src[..byte].chars().next_back()?;
+    let byte = byte - prev.len_utf8();
+    let span = if prev == '\n' {
+        // The newline ends the line before, so its column is that line's length plus one.
+        let line_start = src[..byte].rfind('\n').map_or(0, |i| i + 1);
+        Span {
+            line: span.line - 1,
+            col: src[line_start..byte].chars().count() + 1,
+            loc: span.loc - 1,
+        }
+    } else {
+        Span {
+            line: span.line,
+            col: span.col - 1,
+            loc: span.loc - 1,
+        }
+    };
+    Some((span, byte))
 }
 
 impl ParseStream for Stream {
-    type Atom = WithSpan<char, Span>;
+    type Atom = char;
+    type Span = Span;
     type Error = Infallible;
 
     fn next(&mut self) -> Option<Self::Atom> {
-        self.0.next()
+        self.0.next().map(|a| a.slot)
     }
 
     fn peek(&mut self) -> Option<&Self::Atom> {
-        self.0.peek()
+        self.0.peek().map(|a| &a.slot)
     }
 
     fn push(&mut self, atom: Self::Atom) {
-        self.0.push(atom)
+        let (span, byte) = self.front();
+        let (span, byte) = step_back(&self.0.get_ref().src, &span, byte).unwrap_or((span, byte));
+        self.0.push(Located {
+            slot: atom,
+            span,
+            byte,
+        })
+    }
+
+    fn span(&mut self) -> Self::Span {
+        self.front().0
     }
 
     fn checkpoint_raw(&mut self) -> u64 {
@@ -122,7 +183,8 @@ impl ParseStream for Stream {
 }
 
 impl IntoParseStream for String {
-    type Atom = WithSpan<char, Span>;
+    type Atom = char;
+    type Span = Span;
     type Output = Stream;
 
     fn into_parse_stream(self) -> Self::Output {
@@ -131,7 +193,8 @@ impl IntoParseStream for String {
 }
 
 impl IntoParseStream for &str {
-    type Atom = WithSpan<char, Span>;
+    type Atom = char;
+    type Span = Span;
     type Output = Stream;
 
     fn into_parse_stream(self) -> Self::Output {
@@ -142,24 +205,24 @@ impl IntoParseStream for &str {
 macro_rules! impl_parse_for_char {
     ($($name:ident),* $(,)?) => {
         $(
-            impl Parse<WithSpan<char, Span>> for crate::symbol::chars::$name {
+            impl Parse<char, Span> for crate::symbol::chars::$name {
                 type Error = ParseError<Span>;
 
-                fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = WithSpan<char, Span>>>(
+                fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = char, Span = Span>>(
                     stream: &mut __S,
                 ) -> Result<Self, Self::Error> {
-                    match stream.next() {
-                        Some(WithSpan { slot: ch, .. })
+                    match stream.peek().copied() {
+                        Some(ch)
                             if ch == crate::symbol::chars::$name.to_string().chars().next().unwrap() =>
                         {
+                            stream.next();
                             Ok(Default::default())
                         }
-                        Some(atom) => {
-                            let span = atom.span.clone();
-                            stream.push(atom);
+                        Some(_) => {
+                            let span = stream.span();
                             Err(ParseError::expected(span, concat!("the character `", stringify!($name), "`")))
                         }
-                        None => Err(ParseError::eof(Span::default())),
+                        None => Err(ParseError::eof(stream.span())),
                     }
                 }
             }

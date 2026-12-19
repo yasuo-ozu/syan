@@ -36,6 +36,9 @@ serde_json = "1.0"
 # publish` strips it: `syan-literal` depends on this crate, and a dev-dependency is the only place
 # the cycle is allowed.
 syan-literal = { path = "../literal", default-features = false }
+# Line and column for a `proc_macro2::Span` outside a proc macro, so a test can see which token an
+# error on the token source points at. Without it every such span is the same.
+proc-macro2 = { version = "1.0", features = ["span-locations"] }
 
 [features]
 default = ["proc_macro2"]

@@ -111,13 +111,20 @@ impl<'s, 'a> SliceStream<'s, 'a> {
     }
 }
 
-// Both lifetimes are named in the impl header, and BOTH associated types carry one: `Atom = Tok<'a>`
-// and `Error = LexError<'a>`. `'s` (the token-slice borrow) appears only in `Self` and is therefore
-// never named at the recursion boundary — all that survives of it is the well-formedness obligation that
-// the stream outlive the `&mut` borrow.
+// Both lifetimes are named in the impl header, and ALL associated types carry one: `Atom = Tok<'a>`,
+// `Span = Sp<'a>` and `Error = LexError<'a>`. `'s` (the token-slice borrow) appears only in `Self`
+// and is therefore never named at the recursion boundary — all that survives of it is the
+// well-formedness obligation that the stream outlive the `&mut` borrow.
 impl<'s, 'a> ParseStream for SliceStream<'s, 'a> {
     type Atom = Tok<'a>;
+    type Span = Sp<'a>;
     type Error = LexError<'a>;
+
+    fn span(&mut self) -> Sp<'a> {
+        self.peek()
+            .map(syan::span::Spanned::span)
+            .unwrap_or_default()
+    }
 
     fn next(&mut self) -> Option<Tok<'a>> {
         if let Some(buffered) = self.buf.pop() {
@@ -178,10 +185,10 @@ macro_rules! literal_leaf {
             pub span: S,
         }
 
-        impl<'a> Parse<Tok<'a>> for $name<Sp<'a>> {
+        impl<'a> Parse<Tok<'a>, Sp<'a>> for $name<Sp<'a>> {
             type Error = ParseError<Sp<'a>>;
 
-            fn parse_stream<__S: syan::parse::ParseStream<Atom = Tok<'a>>>(
+            fn parse_stream<__S: syan::parse::ParseStream<Atom = Tok<'a>, Span = Sp<'a>>>(
                 stream: &mut __S,
             ) -> Result<Self, ParseError<Sp<'a>>> {
                 match stream.next() {
@@ -216,10 +223,10 @@ pub struct Word<S> {
     pub span: S,
 }
 
-impl<'a> Parse<Tok<'a>> for Word<Sp<'a>> {
+impl<'a> Parse<Tok<'a>, Sp<'a>> for Word<Sp<'a>> {
     type Error = ParseError<Sp<'a>>;
 
-    fn parse_stream<__S: syan::parse::ParseStream<Atom = Tok<'a>>>(
+    fn parse_stream<__S: syan::parse::ParseStream<Atom = Tok<'a>, Span = Sp<'a>>>(
         stream: &mut __S,
     ) -> Result<Self, ParseError<Sp<'a>>> {
         match stream.next() {
@@ -247,10 +254,10 @@ pub struct Ref<'a, S> {
     pub span: S,
 }
 
-impl<'a> Parse<Tok<'a>> for Ref<'a, Sp<'a>> {
+impl<'a> Parse<Tok<'a>, Sp<'a>> for Ref<'a, Sp<'a>> {
     type Error = ParseError<Sp<'a>>;
 
-    fn parse_stream<__S: syan::parse::ParseStream<Atom = Tok<'a>>>(
+    fn parse_stream<__S: syan::parse::ParseStream<Atom = Tok<'a>, Span = Sp<'a>>>(
         stream: &mut __S,
     ) -> Result<Self, ParseError<Sp<'a>>> {
         match stream.next() {

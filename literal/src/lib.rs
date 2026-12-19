@@ -18,7 +18,7 @@ use syan::error::ParseError;
 #[cfg(feature = "proc_macro2")]
 use syan::parse::unparse::Emitter;
 #[cfg(feature = "proc_macro2")]
-use syan::parse::{Parse, Unparse};
+use syan::parse::{Parse, ParseStream, Unparse};
 #[cfg(feature = "proc_macro2")]
 use syan::source::proc_macro2::Span;
 
@@ -119,7 +119,7 @@ mod tests {
     use proc_macro2::{TokenStream, TokenTree};
     use syan::parse::Parse;
 
-    fn parse_tokens<T: Parse<TokenTree>>(input: &str) -> Result<T, T::Error> {
+    fn parse_tokens<T: Parse<TokenTree, Span>>(input: &str) -> Result<T, T::Error> {
         let tokens: TokenStream = input.parse().unwrap();
         T::parse(tokens)
     }

@@ -34,14 +34,13 @@
     allow_std_prelude = true,
     macro_name = __syan_decycle_Parse
 )]
-pub trait Parse<Atom: ::syan::span::Spanned>: ::core::marker::Sized {
+pub trait Parse<Atom, Sp: ::syan::span::Span>: ::core::marker::Sized {
     /// Every error must be convertible to the universal one, so a field's failure can become the
     /// enclosing type's failure with no per-field where-predicate. Stating it HERE rather than at
     /// each derived impl is what keeps it out of the obligation graph: a per-field
     /// `<FieldTy as Parse<Atom>>::Error: Into<…>` predicate re-creates a projection cycle on a
     /// recursive field (E0275), which decycle's bound-peeling does not break.
-    type Error: ::syan::error::Error
-        + ::core::convert::Into<::syan::error::ParseError<::syan::span::SpanOf<Atom>>>;
+    type Error: ::syan::error::Error + ::core::convert::Into<::syan::error::ParseError<Sp>>;
 
     /// Parse from a **reborrowable** stream.
     ///
@@ -56,7 +55,7 @@ pub trait Parse<Atom: ::syan::span::Spanned>: ::core::marker::Sized {
     /// paper over it by rewriting every recursive call's argument to `erase(…)`, pinning the callee
     /// to `&mut dyn ParseStream`. That worked, but it made every stream operation a virtual call and
     /// the erasure was not idempotent: the trait-object tower grew one layer per recursion level.
-    fn parse_stream<S: ::syan::parse::parse_stream::ParseStream<Atom = Atom>>(
+    fn parse_stream<S: ::syan::parse::parse_stream::ParseStream<Atom = Atom, Span = Sp>>(
         stream: &mut S,
     ) -> ::core::result::Result<Self, Self::Error>;
 
@@ -69,7 +68,7 @@ pub trait Parse<Atom: ::syan::span::Spanned>: ::core::marker::Sized {
     /// simply stops at the first atom it cannot read. Use [`parse_all`](Self::parse_all) to require
     /// the whole input to be consumed.
     fn parse(
-        stream: impl ::syan::parse::into_parse_stream::IntoParseStream<Atom = Atom>,
+        stream: impl ::syan::parse::into_parse_stream::IntoParseStream<Atom = Atom, Span = Sp>,
     ) -> ::core::result::Result<Self, Self::Error> {
         Self::parse_stream(
             &mut ::syan::parse::into_parse_stream::IntoParseStream::into_parse_stream(stream),
@@ -83,12 +82,14 @@ pub trait Parse<Atom: ::syan::span::Spanned>: ::core::marker::Sized {
     /// [`ParseError`](::syan::error::ParseError), since the leftover-input failure is not one
     /// `Self::Error` can necessarily express.
     fn parse_all(
-        stream: impl ::syan::parse::into_parse_stream::IntoParseStream<Atom = Atom>,
-    ) -> ::core::result::Result<Self, ::syan::error::ParseError<::syan::span::SpanOf<Atom>>> {
+        stream: impl ::syan::parse::into_parse_stream::IntoParseStream<Atom = Atom, Span = Sp>,
+    ) -> ::core::result::Result<Self, ::syan::error::ParseError<Sp>> {
         let mut stream =
             ::syan::parse::into_parse_stream::IntoParseStream::into_parse_stream(stream);
         let value = Self::parse_stream(&mut stream).map_err(::core::convert::Into::into)?;
-        <::syan::nested::eof::Eof as ::syan::parse::parse::Parse<Atom>>::parse_stream(&mut stream)?;
+        <::syan::nested::eof::Eof as ::syan::parse::parse::Parse<Atom, Sp>>::parse_stream(
+            &mut stream,
+        )?;
         ::core::result::Result::Ok(value)
     }
 

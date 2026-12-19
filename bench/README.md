@@ -13,7 +13,7 @@ atom   := int | '(' expr ')'
 | `nom` | nom 8 | `&str`, hand-written precedence climbing |
 | `chumsky` | chumsky 0.13 | `&str`, `recursive` + `foldl`, `Rich` errors |
 | `combine` | combine 4.6 | `&str`, Parsec-style `chainl1`, zero-copy `take_while1` |
-| `syan-char` | this repo | `Atom = WithSpan<char, Span>` via `source::string` |
+| `syan-char` | this repo | `Atom = char` via `source::string` |
 | `syan-token` | this repo | `Atom = proc_macro2::TokenTree` via `source::proc_macro2` |
 
 Each syan backend is instantiated under **both** decycle engines from a single grammar definition
@@ -232,7 +232,7 @@ src/alloc.rs        counting global allocator
 src/nom_impl.rs     nom 8
 src/chumsky_impl.rs chumsky 0.13
 src/combine_impl.rs combine 4.6
-src/syan_char.rs    syan, Atom = WithSpan<char, Span>      — `ranked` + `structural`
+src/syan_char.rs    syan, Atom = char                      — `ranked` + `structural`
 src/syan_token.rs   syan, Atom = proc_macro2::TokenTree    — `ranked` + `structural`
 src/bin/allocs.rs   allocation table
 benches/expr.rs     criterion wall-time benches

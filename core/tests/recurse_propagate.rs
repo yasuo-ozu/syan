@@ -26,16 +26,16 @@ pub mod pair {
     use syan::error::ParseError;
     use syan::parse::unparse::Emitter;
     use syan::parse::{Parse, ParseStream, Unparse};
-    use syan::span::{SpanOf, Spanned};
+    use syan::span::{Span, Spanned};
 
     pub struct Pair<T, P> {
         pub item: T,
         pub punct: Option<P>,
     }
 
-    impl<Atom: Spanned + Clone, T: Parse<Atom>, P: Parse<Atom>> Parse<Atom> for Pair<T, P> {
-        type Error = ParseError<SpanOf<Atom>>;
-        fn parse_stream<St: ParseStream<Atom = Atom>>(
+    impl<Atom: Clone, S: Span, T: Parse<Atom, S>, P: Parse<Atom, S>> Parse<Atom, S> for Pair<T, P> {
+        type Error = ParseError<S>;
+        fn parse_stream<St: ParseStream<Atom = Atom, Span = S>>(
             stream: &mut St,
         ) -> Result<Self, Self::Error> {
             let item = T::parse_stream(&mut *stream).map_err(Into::into)?;

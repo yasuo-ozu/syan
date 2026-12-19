@@ -380,19 +380,17 @@ impl<Item, Punct: Default> std::iter::Extend<Item> for Punctuated<Item, Punct> {
     }
 }
 
-impl<Atom: Clone + Spanned, Item, Punct> Parse<Atom> for Punctuated<Item, Punct>
+impl<Atom: Clone, S: crate::span::Span, Item, Punct> Parse<Atom, S> for Punctuated<Item, Punct>
 where
-    Item: Parse<Atom>,
-    Punct: Parse<Atom>,
+    Item: Parse<Atom, S>,
+    Punct: Parse<Atom, S>,
     Item::Error: crate::error::UnionWith<Punct::Error>,
-    <Item::Error as crate::error::UnionWith<Punct::Error>>::Output:
-        Into<ParseError<crate::span::SpanOf<Atom>>>,
-    <Item::Error as crate::error::UnionWith<Punct::Error>>::Output:
-        Into<ParseError<crate::span::SpanOf<Atom>>>,
+    <Item::Error as crate::error::UnionWith<Punct::Error>>::Output: Into<ParseError<S>>,
+    <Item::Error as crate::error::UnionWith<Punct::Error>>::Output: Into<ParseError<S>>,
 {
     type Error = <Item::Error as crate::error::UnionWith<Punct::Error>>::Output;
 
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
+    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
         let first_item = match stream.dup(|stream| Item::parse_stream(&mut *stream)) {

@@ -154,8 +154,9 @@ fn the_error_is_small() {
         "ParseError<string::Span> grew to {} bytes",
         size_of::<ParseError<Span>>()
     );
+    // 40 bytes without proc-macro2's `span-locations`, which this crate's tests turn on.
     assert!(
-        size_of::<ParseError<syan::source::proc_macro2::Span>>() <= 40,
+        size_of::<ParseError<syan::source::proc_macro2::Span>>() <= 48,
         "ParseError<pm2::Span> grew to {} bytes",
         size_of::<ParseError<syan::source::proc_macro2::Span>>()
     );

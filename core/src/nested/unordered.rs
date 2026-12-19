@@ -48,26 +48,24 @@ impl<T: Default, U: Default> Default for Unordered<T, U> {
     }
 }
 
-impl<Atom: crate::span::Spanned, T, U> Parse<Atom> for Unordered<T, U>
+impl<Atom, S: Span, T, U> Parse<Atom, S> for Unordered<T, U>
 where
     Atom: Clone,
-    T: Parse<Atom>,
-    U: Parse<Atom>,
-    T::Error: Into<ParseError<crate::span::SpanOf<Atom>>>,
-    U::Error: Into<ParseError<crate::span::SpanOf<Atom>>>,
+    T: Parse<Atom, S>,
+    U: Parse<Atom, S>,
+    T::Error: Into<ParseError<S>>,
+    U::Error: Into<ParseError<S>>,
 {
-    type Error = ParseError<crate::span::SpanOf<Atom>>;
+    type Error = ParseError<S>;
 
-    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom>>(
+    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = Atom, Span = S>>(
         stream: &mut __S,
     ) -> Result<Self, Self::Error> {
-        let t_then_u = stream.dup(
-            |s| -> Result<(T, U), ParseError<crate::span::SpanOf<Atom>>> {
-                let t = T::parse_stream(&mut *s).map_err(Into::into)?;
-                let u = U::parse_stream(&mut *s).map_err(Into::into)?;
-                Ok((t, u))
-            },
-        );
+        let t_then_u = stream.dup(|s| -> Result<(T, U), ParseError<S>> {
+            let t = T::parse_stream(&mut *s).map_err(Into::into)?;
+            let u = U::parse_stream(&mut *s).map_err(Into::into)?;
+            Ok((t, u))
+        });
         match t_then_u {
             Ok((t, u)) => Ok(Self {
                 t,

@@ -56,7 +56,7 @@ fn punct_is(tt: &TokenTree, ch: char) -> bool {
 }
 
 /// Read the punctuation `ch`, or put back what is there instead.
-fn expect_punct<S: ParseStream<Atom = TokenTree>>(
+fn expect_punct<S: ParseStream<Atom = TokenTree, Span = Span>>(
     stream: &mut S,
     ch: char,
 ) -> Result<(), ParseError<Span>> {
@@ -80,18 +80,22 @@ fn write_punct<E: Emitter<TokenTree>>(sink: &mut E, ch: char) -> Result<(), E::E
     )))
 }
 
-impl Parse<TokenTree> for AngleOpen {
+impl Parse<TokenTree, Span> for AngleOpen {
     type Error = ParseError<Span>;
 
-    fn parse_stream<S: ParseStream<Atom = TokenTree>>(stream: &mut S) -> Result<Self, Self::Error> {
+    fn parse_stream<S: ParseStream<Atom = TokenTree, Span = Span>>(
+        stream: &mut S,
+    ) -> Result<Self, Self::Error> {
         expect_punct(stream, '<').map(|()| AngleOpen)
     }
 }
 
-impl Parse<TokenTree> for AngleClose {
+impl Parse<TokenTree, Span> for AngleClose {
     type Error = ParseError<Span>;
 
-    fn parse_stream<S: ParseStream<Atom = TokenTree>>(stream: &mut S) -> Result<Self, Self::Error> {
+    fn parse_stream<S: ParseStream<Atom = TokenTree, Span = Span>>(
+        stream: &mut S,
+    ) -> Result<Self, Self::Error> {
         expect_punct(stream, '>').map(|()| AngleClose)
     }
 }
@@ -350,7 +354,9 @@ fn written<T: Unparse<TokenTree>>(value: &T) -> String {
 }
 
 /// `src` parsed as a `T` and written back.
-fn round_trip<T: Parse<TokenTree> + Unparse<TokenTree>>(src: &proc_macro2::TokenStream) -> String
+fn round_trip<T: Parse<TokenTree, Span> + Unparse<TokenTree>>(
+    src: &proc_macro2::TokenStream,
+) -> String
 where
     T::Error: std::fmt::Debug,
 {

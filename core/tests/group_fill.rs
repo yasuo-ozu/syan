@@ -18,17 +18,8 @@ use syan::error::ParseError;
 use syan::parse::unparse::Emitter;
 use syan::parse::{Parse, ParseStream, Unparse};
 use syan::source::string::Span;
-use syan::span::WithSpan;
 
-type Atom = WithSpan<char, Span>;
-
-/// An atom written back out. The span is not part of the round trip, so any one will do.
-fn atom(c: char) -> Atom {
-    WithSpan {
-        slot: c,
-        span: Span::default(),
-    }
-}
+type Atom = char;
 
 #[derive(Debug, PartialEq)]
 pub struct LBr;
@@ -42,17 +33,17 @@ pub struct Word(pub String);
 
 macro_rules! delimiter_leaf {
     ($ty:ident, $ch:literal) => {
-        impl Parse<Atom> for $ty {
+        impl Parse<Atom, Span> for $ty {
             type Error = ParseError<Span>;
 
-            fn parse_stream<S: ParseStream<Atom = Atom>>(
+            fn parse_stream<S: ParseStream<Atom = Atom, Span = Span>>(
                 stream: &mut S,
             ) -> Result<Self, Self::Error> {
                 match stream.next() {
-                    Some(a) if a.slot == $ch => Ok($ty),
+                    Some(a) if a == $ch => Ok($ty),
                     Some(a) => {
-                        let span = a.span.clone();
                         stream.push(a);
+                        let span = stream.span();
                         Err(ParseError::expected(span, concat!("`", $ch, "`")))
                     }
                     None => Err(ParseError::eof(Span::default())),
@@ -62,7 +53,7 @@ macro_rules! delimiter_leaf {
 
         impl Unparse<Atom> for $ty {
             fn unparse<E: Emitter<Atom>>(&self, sink: &mut E) -> Result<(), E::Error> {
-                sink.write_one(atom($ch))
+                sink.write_one($ch)
             }
         }
     };
@@ -71,13 +62,15 @@ macro_rules! delimiter_leaf {
 delimiter_leaf!(LBr, '[');
 delimiter_leaf!(RBr, ']');
 
-impl Parse<Atom> for Word {
+impl Parse<Atom, Span> for Word {
     type Error = ParseError<Span>;
 
-    fn parse_stream<S: ParseStream<Atom = Atom>>(stream: &mut S) -> Result<Self, Self::Error> {
-        let span = stream.peek().map(|a| a.span.clone()).unwrap_or_default();
+    fn parse_stream<S: ParseStream<Atom = Atom, Span = Span>>(
+        stream: &mut S,
+    ) -> Result<Self, Self::Error> {
+        let span = stream.span();
         let mut word = String::new();
-        while let Some(c) = stream.peek().map(|a| a.slot) {
+        while let Some(c) = stream.peek().copied() {
             if !c.is_alphanumeric() {
                 break;
             }
@@ -94,27 +87,28 @@ impl Parse<Atom> for Word {
 
 impl Unparse<Atom> for Word {
     fn unparse<E: Emitter<Atom>>(&self, sink: &mut E) -> Result<(), E::Error> {
-        self.0.chars().try_for_each(|c| sink.write_one(atom(c)))
+        self.0.chars().try_for_each(|c| sink.write_one(c))
     }
 }
 
 /// Parse `src` as a `T` and write it back out. The separators are not written back: no derived or
 /// built-in `Unparse` emits them on the text source.
-fn text<T: Parse<Atom> + Unparse<Atom>>(src: &str) -> String
+fn text<T: Parse<Atom, Span> + Unparse<Atom>>(src: &str) -> String
 where
     T::Error: std::fmt::Debug,
 {
     let value = T::parse(src).unwrap();
     let mut out: Vec<Atom> = Vec::new();
     value.unparse(&mut (&mut out)).unwrap();
-    out.into_iter().map(|a| a.slot).collect()
+    out.into_iter().collect()
 }
 
 /// Parse `src` as a `T` and write it back out as a token stream's text.
 #[cfg(feature = "proc_macro2")]
 fn tokens<T>(src: &proc_macro2::TokenStream) -> String
 where
-    T: Parse<proc_macro2::TokenTree> + Unparse<proc_macro2::TokenTree>,
+    T: Parse<proc_macro2::TokenTree, syan::source::proc_macro2::Span>
+        + Unparse<proc_macro2::TokenTree>,
     T::Error: std::fmt::Debug,
 {
     let value = T::parse(src.clone()).unwrap();
@@ -600,13 +594,13 @@ fn tokens_propagated_group_structural() {
 // how the group is read and written.
 
 /// Parse `T` inside the holder `H`'s delimiters, and give back the holder and the `T`.
-fn parse_in<A, H, T>(
-    src: impl syan::parse::IntoParseStream<Atom = A>,
-) -> Result<(H, T), ParseError<syan::span::SpanOf<A>>>
+fn parse_in<A, S, H, T>(
+    src: impl syan::parse::IntoParseStream<Atom = A, Span = S>,
+) -> Result<(H, T), ParseError<S>>
 where
-    A: syan::span::Spanned,
-    H: syan::_imp::group::GroupedParse<A>,
-    T: Parse<A>,
+    S: syan::span::Span,
+    H: syan::_imp::group::GroupedParse<A, S>,
+    T: Parse<A, S>,
 {
     let mut stream = src.into_parse_stream();
     let (slot, holder) = H::parse_holder::<T, _>(&mut stream)?;
@@ -656,9 +650,9 @@ fn text_through_the_group_traits() {
     assert_eq!((&holder.open, &holder.close), (&LBr, &RBr));
     let mut out: Vec<Atom> = Vec::new();
     write_in(&holder, &word, &mut (&mut out)).unwrap();
-    assert_eq!(out.into_iter().map(|a| a.slot).collect::<String>(), "[ab]");
+    assert_eq!(out.into_iter().collect::<String>(), "[ab]");
     // The wrong delimiter fails where it is.
-    let err = parse_in::<Atom, Holder, Word>("(ab)").unwrap_err();
+    let err = parse_in::<Atom, Span, Holder, Word>("(ab)").unwrap_err();
     assert_eq!(err.span().loc, 0);
 }
 
@@ -685,7 +679,7 @@ fn tokens_through_the_group_traits() {
     );
     // Anything but a bracket group is put back.
     let src = template_quote::quote! { (7) };
-    assert!(parse_in::<TokenTree, Holder, Integer>(src).is_err());
+    assert!(parse_in::<TokenTree, Span, Holder, Integer>(src).is_err());
 }
 
 // ── `GroupedUnparse` on the token source ─────────────────────────────────────────────────────────
@@ -797,10 +791,7 @@ fn text_write_error_inside_the_content() {
     // Enough room: nothing fails.
     let mut sink = FailAfter::new(5);
     assert_eq!(list.unparse(&mut sink), Ok(()));
-    assert_eq!(
-        sink.taken.into_iter().map(|a| a.slot).collect::<String>(),
-        "[abc]"
-    );
+    assert_eq!(sink.taken.into_iter().collect::<String>(), "[abc]");
 }
 
 #[test]
@@ -819,10 +810,7 @@ fn text_separator_error_inside_the_content() {
         Err(Full(usize::MAX))
     );
     // `[` and `a` were written before the separator failed.
-    assert_eq!(
-        sink.taken.into_iter().map(|a| a.slot).collect::<String>(),
-        "[a"
-    );
+    assert_eq!(sink.taken.into_iter().collect::<String>(), "[a");
 }
 
 // ── What `GroupedUnparse` writes is a plain `Group` ──────────────────────────────────────────────
@@ -852,10 +840,7 @@ fn text_unparse_with_writes_a_plain_group() {
     let mut direct = Vec::<Atom>::new();
     plain.unparse(&mut (&mut direct)).unwrap();
     assert_eq!(through, direct);
-    assert_eq!(
-        through.into_iter().map(|a| a.slot).collect::<String>(),
-        "[a]"
-    );
+    assert_eq!(through.into_iter().collect::<String>(), "[a]");
 }
 
 #[cfg(feature = "proc_macro2")]

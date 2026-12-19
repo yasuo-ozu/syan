@@ -6,11 +6,10 @@
 
 use syan::nested::Eof;
 use syan::parse::Parse;
-use syan::span::WithSpan;
 use syan_literal::Integer;
 
-type CharAtom = WithSpan<char, syan::source::string::Span>;
-type ByteAtom = WithSpan<u8, syan::source::bytes::Span>;
+type CharAtom = char;
+type ByteAtom = u8;
 
 /// The reported behaviour of `parse`, pinned as documented rather than fixed: it matches a prefix.
 #[test]
@@ -21,7 +20,7 @@ fn parse_still_accepts_a_prefix() {
 
 #[test]
 fn parse_all_rejects_what_parse_left_behind() {
-    let e = <Vec<Integer> as Parse<CharAtom>>::parse_all("1 2 ) ) )").unwrap_err();
+    let e = <Vec<Integer> as Parse<CharAtom, _>>::parse_all("1 2 ) ) )").unwrap_err();
     let span = e.span();
     assert_eq!(
         (span.line, span.col, span.loc),
@@ -42,9 +41,9 @@ fn parse_all_rejects_what_parse_left_behind() {
 
 #[test]
 fn parse_all_accepts_a_fully_consumed_input() {
-    let v = <Vec<Integer> as Parse<CharAtom>>::parse_all("1 2 3  ").unwrap();
+    let v = <Vec<Integer> as Parse<CharAtom, _>>::parse_all("1 2 3  ").unwrap();
     assert_eq!(v.len(), 3, "trailing separators are still the end");
-    let v = <Vec<Integer> as Parse<CharAtom>>::parse_all("").unwrap();
+    let v = <Vec<Integer> as Parse<CharAtom, _>>::parse_all("").unwrap();
     assert!(v.is_empty());
 }
 
@@ -54,23 +53,24 @@ struct AllInts(Vec<Integer>, Eof);
 
 #[test]
 fn eof_as_a_field() {
-    let AllInts(v, _) = <AllInts as Parse<CharAtom>>::parse("1 2 3").unwrap();
+    let AllInts(v, _) = <AllInts as Parse<CharAtom, _>>::parse("1 2 3").unwrap();
     assert_eq!(v.len(), 3);
-    assert!(<AllInts as Parse<CharAtom>>::parse("1 2 )").is_err());
+    assert!(<AllInts as Parse<CharAtom, _>>::parse("1 2 )").is_err());
 }
 
 #[test]
 fn eof_over_bytes() {
-    <Eof as Parse<ByteAtom>>::parse(&b"   "[..]).unwrap();
-    assert!(<Eof as Parse<ByteAtom>>::parse(&b"x"[..]).is_err());
+    <Eof as Parse<ByteAtom, _>>::parse(&b"   "[..]).unwrap();
+    assert!(<Eof as Parse<ByteAtom, _>>::parse(&b"x"[..]).is_err());
 }
 
 #[cfg(feature = "proc_macro2")]
 #[test]
 fn eof_over_tokens() {
     use proc_macro2::TokenStream;
-    <Eof as Parse<proc_macro2::TokenTree>>::parse(TokenStream::new()).unwrap();
+    <Eof as Parse<proc_macro2::TokenTree, _>>::parse(TokenStream::new()).unwrap();
     assert!(
-        <Eof as Parse<proc_macro2::TokenTree>>::parse("x".parse::<TokenStream>().unwrap()).is_err()
+        <Eof as Parse<proc_macro2::TokenTree, _>>::parse("x".parse::<TokenStream>().unwrap())
+            .is_err()
     );
 }
