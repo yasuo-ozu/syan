@@ -7,3 +7,5 @@ pub mod bytes;
 pub mod proc_macro2;
 
 pub mod string;
+
+mod text;
