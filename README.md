@@ -69,6 +69,28 @@ node serves both text and a `TokenStream`.
 Separators between fields are skipped, so `"x=1"` and `"x  =  1"` both parse. When spacing matters,
 `#[joint]` demands none and `#[alone]` demands one.
 
+`Token!` is a type macro, and rustc refuses the built-in derives (`Debug`, `Clone`, `PartialEq`, …)
+on an item that names one. `Parse`, `Unparse` and other proc-macro derives are unaffected. To have
+both, list them all in the `#[macro_derive(..)]` of
+[`type-macro-derive-tricks`](https://docs.rs/type-macro-derive-tricks), which expands the type macro
+first. It is a separate crate, so add it to your own dependencies:
+
+```rust
+# use syan::parse::Parse;
+# use syan_literal::Integer;
+# use syan::symbol::Token;
+# use type_macro_derive_tricks::macro_derive;
+#[macro_derive(Parse, Debug, Clone, PartialEq)]
+struct Assign<S> {
+    name: Token![S => x],
+    eq: Token![S => =],
+    value: Integer,
+}
+
+let a: Assign<_> = Parse::parse("x = 1").unwrap();
+assert_eq!(a, a.clone());
+```
+
 ## Combinators
 
 Sequencing is the field order. Everything else is a type you put in a field.
@@ -110,6 +132,55 @@ assert_eq!(call.args.len(), 3);
 
 The `()` is the holder's own content type. It is empty because the content lives in `args` instead.
 Keeping the two apart leaves the content type free.
+
+## Printing
+
+`#[derive(Unparse)]` goes the other way. A tree over text prints through a `TextSink`, and wrapping a
+node in `Text` gives it `Display`. The leaves write the characters. `Token!`, the `chars` types and
+`Integer` have no `Unparse` over text atoms, so a text grammar writes one for each of its leaves:
+
+```rust
+# use syan_literal::Integer;
+# use syan::parse::unparse::Emitter;
+# use syan::parse::{Parse, Unparse};
+# use syan::source::string::Text;
+# use syan::span::{Span, WithSpan};
+# use syan::symbol::Token;
+/// A register: `r0`, `r1`, ….
+#[derive(Parse)]
+struct Reg<S> {
+    r: Token![S => r],
+    #[joint]
+    index: Integer,
+}
+
+impl<S, Sp: Span> Unparse<WithSpan<char, Sp>> for Reg<S> {
+    fn unparse<E: Emitter<WithSpan<char, Sp>>>(&self, sink: &mut E) -> Result<(), E::Error> {
+        for (n, slot) in format!("r{}", self.index).chars().enumerate() {
+            if n > 0 {
+                sink.write_joint()?;
+            }
+            sink.write_one(WithSpan { slot, span: Sp::default() })?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Parse, Unparse)]
+struct Operands<S> {
+    dst: Reg<S>,
+    src: Reg<S>,
+}
+
+let ops: Operands<_> = Parse::parse("r0 \t r1").unwrap();
+assert_eq!(Text(&ops).to_string(), "r0 r1");
+```
+
+The spacing is canonical, not the original. `TextSink` writes a space only between two word
+characters (letters, digits, `_`), so `a , b` prints as `a,b` and a group as `[a b]`. The derive
+asks for more only where the parser checks: `write_joint` before a `#[joint]` field, and
+`write_alone` before an `#[alone]` one. A leaf calls `write_joint` between its own characters, so
+`r0` stays one word. The parser accepts what is printed.
 
 ## Recursive grammars
 

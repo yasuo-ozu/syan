@@ -159,8 +159,9 @@ impl crate::parse::unparse::Emitter<proc_macro2::TokenTree> for proc_macro2::Tok
         Ok(())
     }
 
-    // write_sep re-spaces the trailing punct as Alone to signal separation.
-    fn write_sep(&mut self) -> Result<(), Self::Error> {
+    // `#[alone]` re-spaces the trailing punct as Alone, which is what the parser checks there. This
+    // rebuilds the stream, so it is kept to the fields that ask for it.
+    fn write_alone(&mut self) -> Result<(), Self::Error> {
         let tokens: Vec<proc_macro2::TokenTree> = std::mem::take(self).into_iter().collect();
 
         if let Some((last_token, rest)) = tokens.split_last() {

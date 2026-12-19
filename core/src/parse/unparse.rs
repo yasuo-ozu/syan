@@ -23,16 +23,23 @@ where
     }
 }
 
-/// The sink [`Unparse`] writes atoms into, such as a `Vec<Atom>` or a token-stream builder.
+/// The sink [`Unparse`] writes atoms into, such as a `&mut Vec<Atom>` or a [`TextSink`].
+/// Where neither method below is called, the parser accepts a separator or none: the sink chooses.
 ///
-/// Any `&mut T` where `T: Extend<Atom>` is one already.
+/// [`TextSink`]: crate::source::string::TextSink
 pub trait Emitter<Atom> {
-    /// What writing can fail with; `Infallible` for a sink that cannot fail.
+    /// What writing can fail with.
     type Error;
     /// Write one atom.
     fn write_one(&mut self, atom: Atom) -> Result<(), Self::Error>;
-    /// Write whatever separates two atoms, for a sink that needs one (whitespace, say).
-    fn write_sep(&mut self) -> Result<(), Self::Error>;
+    /// No separator may go before the next atom, as before a `#[joint]` field.
+    fn write_joint(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    /// A separator must go before the next atom, as before an `#[alone]` field.
+    fn write_alone(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }
 
 impl<Atom, T> Emitter<Atom> for &'_ mut T
@@ -42,10 +49,6 @@ where
     type Error = core::convert::Infallible;
     fn write_one(&mut self, atom: Atom) -> Result<(), Self::Error> {
         self.extend(core::iter::once(atom));
-        Ok(())
-    }
-
-    fn write_sep(&mut self) -> Result<(), Self::Error> {
         Ok(())
     }
 }

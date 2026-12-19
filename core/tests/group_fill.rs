@@ -736,8 +736,8 @@ fn group_unparse_covers_token_groups() {
 struct FailAfter<A> {
     left: usize,
     taken: Vec<A>,
-    /// Whether a separator fails as well.
-    sep_fails: bool,
+    /// Whether `write_alone` fails as well.
+    alone_fails: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -748,7 +748,7 @@ impl<A> FailAfter<A> {
         FailAfter {
             left,
             taken: Vec::new(),
-            sep_fails: false,
+            alone_fails: false,
         }
     }
 }
@@ -765,8 +765,8 @@ impl<A> Emitter<A> for FailAfter<A> {
         Ok(())
     }
 
-    fn write_sep(&mut self) -> Result<(), Full> {
-        if self.sep_fails {
+    fn write_alone(&mut self) -> Result<(), Full> {
+        if self.alone_fails {
             Err(Full(usize::MAX))
         } else {
             Ok(())
@@ -774,13 +774,13 @@ impl<A> Emitter<A> for FailAfter<A> {
     }
 }
 
-/// Two words with a separator between them.
+/// Two words that a separator must keep apart.
 struct Spaced(Word, Word);
 
 impl Unparse<Atom> for Spaced {
     fn unparse<E: Emitter<Atom>>(&self, sink: &mut E) -> Result<(), E::Error> {
         self.0.unparse(sink)?;
-        sink.write_sep()?;
+        sink.write_alone()?;
         self.1.unparse(sink)
     }
 }
@@ -813,7 +813,7 @@ fn text_separator_error_inside_the_content() {
     };
     let content = Spaced(Word("a".into()), Word("b".into()));
     let mut sink = FailAfter::new(10);
-    sink.sep_fails = true;
+    sink.alone_fails = true;
     assert_eq!(
         write_in(&holder, &content, &mut sink),
         Err(Full(usize::MAX))
