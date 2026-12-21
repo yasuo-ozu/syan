@@ -157,3 +157,20 @@ pub fn symbol(args: SymbolArgs) -> TokenStream {
 
     quote! { #syan_path::symbol::Symbol<#joint_type> }
 }
+
+/// Like [`symbol`], but a token whose last char is a letter, a digit or `_` must end a word, so
+/// its symbol goes in a `WordEnd`. The last char alone decides: `->` gets no check.
+pub fn token(args: SymbolArgs) -> TokenStream {
+    let word_end = args
+        .tokens
+        .last()
+        .and_then(|token| token.slot.chars().last())
+        .is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let syan_path = args.syan_path.clone();
+    let symbol = symbol(args);
+    if word_end {
+        quote! { #syan_path::symbol::WordEnd<#symbol> }
+    } else {
+        symbol
+    }
+}

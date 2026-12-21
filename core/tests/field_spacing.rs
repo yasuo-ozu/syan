@@ -5,28 +5,31 @@
 //! the spacing the lexer recorded.
 
 use syan::parse::Parse;
+use syan::span::WithSpan;
+use syan::symbol::chars::Char;
 use syan::symbol::Token;
 
 type Text = syan::source::string::Span;
 
+// Letters as `chars` types: on text, `Token![S => x]` would not match the `x` of `xy`.
 #[derive(Parse)]
 struct Plain<S> {
-    _a: Token![S => x],
-    _b: Token![S => y],
+    _a: WithSpan<Char!(x), S>,
+    _b: WithSpan<Char!(y), S>,
 }
 
 #[derive(Parse)]
 struct Adjacent<S> {
-    _a: Token![S => x],
+    _a: WithSpan<Char!(x), S>,
     #[joint]
-    _b: Token![S => y],
+    _b: WithSpan<Char!(y), S>,
 }
 
 #[derive(Parse)]
 struct Separated<S> {
-    _a: Token![S => x],
+    _a: WithSpan<Char!(x), S>,
     #[alone]
-    _b: Token![S => y],
+    _b: WithSpan<Char!(y), S>,
 }
 
 fn plain(src: &str) -> bool {
@@ -72,6 +75,13 @@ mod over_tokens {
     use super::*;
 
     type Tokens = syan::source::proc_macro2::Span;
+
+    // On tokens a word is one `Ident`: `Token!` matches it, a `chars` type does not.
+    #[derive(Parse)]
+    struct Plain<S> {
+        _a: Token![S => x],
+        _b: Token![S => y],
+    }
 
     fn parse<T: Parse<proc_macro2::TokenTree>>(src: &str) -> bool {
         let ts: proc_macro2::TokenStream = src.parse().unwrap();
