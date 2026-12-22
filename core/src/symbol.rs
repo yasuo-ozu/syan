@@ -4,6 +4,10 @@
 //! to pair it with a span, and [`chars::Char!`](macro@crate::symbol::chars::Char) for a single
 //! character.
 
+use crate::error::ParseError;
+use crate::parse::unparse::Emitter;
+use crate::parse::{Parse, ParseStream, Unparse};
+
 /// One zero-sized type per source character: `_a`, `_Z`, `_0`, `Star`, `Semi`, and so on.
 ///
 /// These are the building blocks a [`Symbol!`](macro@crate::symbol::Symbol) expands to; name one
@@ -256,6 +260,71 @@ mod imp {
 pub use imp::_Symbol as Symbol;
 pub use imp::*;
 
+/// Parses `T`, then fails if the next atom is a letter, a digit or `_`, without consuming it.
+///
+/// [`Token!`](macro@crate::symbol::Token) wraps its symbol in one when the token ends in a letter,
+/// a digit or `_`, so `Token![S => ADD]` does not match the front of `ADDI`.
+/// [`Symbol!`](macro@crate::symbol::Symbol) never adds it.
+///
+/// On a token source it parses `T` with no check: an `Ident` atom is already a whole word.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(transparent)
+)]
+pub struct WordEnd<T>(pub T);
+
+impl<T: core::fmt::Display> core::fmt::Display for WordEnd<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<T: core::fmt::Debug> core::fmt::Debug for WordEnd<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+macro_rules! impl_parse_for_word_end {
+    ($($slot:ty => |$c:ident| $is_word:expr;)*) => {
+        $(
+            impl<T, Sp> Parse<crate::span::WithSpan<$slot, Sp>> for WordEnd<T>
+            where
+                Sp: crate::span::Span,
+                T: Parse<crate::span::WithSpan<$slot, Sp>>,
+                T::Error: Into<ParseError<Sp>>,
+            {
+                type Error = ParseError<Sp>;
+
+                fn parse_stream<__S: ParseStream<Atom = crate::span::WithSpan<$slot, Sp>>>(
+                    stream: &mut __S,
+                ) -> Result<Self, Self::Error> {
+                    let inner = T::parse_stream(&mut *stream).map_err(Into::into)?;
+                    match stream.peek() {
+                        Some(&crate::span::WithSpan { slot: $c, ref span }) if $is_word => {
+                            Err(ParseError::spacing(span.clone(), false))
+                        }
+                        _ => Ok(WordEnd(inner)),
+                    }
+                }
+            }
+        )*
+    };
+}
+
+impl_parse_for_word_end! {
+    char => |c| c.is_alphanumeric() || c == '_';
+    u8 => |b| b.is_ascii_alphanumeric() || b == b'_';
+}
+
+impl<Atom, T: Unparse<Atom>> Unparse<Atom> for WordEnd<T> {
+    fn unparse<S: Emitter<Atom>>(&self, sink: &mut S) -> Result<(), S::Error> {
+        self.0.unparse(sink)
+    }
+}
+
 #[doc(hidden)]
 #[macro_export]
 macro_rules! _Symbol {
@@ -268,7 +337,7 @@ macro_rules! _Symbol {
 #[macro_export]
 macro_rules! _Token {
     ($s:ty => $($t:tt)*) => {
-        $crate::span::WithSpan<$crate::_imp::syan_macro::symbol!($crate, $($t)*), $s>
+        $crate::span::WithSpan<$crate::_imp::syan_macro::token!($crate, $($t)*), $s>
     };
 }
 
@@ -277,6 +346,10 @@ macro_rules! _Token {
 /// This macro converts Rust identifiers into compile-time type representations
 /// using the `Joint<Tuple>` structure. Each character of the identifier is
 /// encoded as a corresponding type from the [`chars`] module.
+///
+/// `Symbol!` matches the characters and nothing else, so on a text source `Symbol!(ADD)` also
+/// matches the front of `ADDI`. For a keyword that must be a whole word, use
+/// [`Token!`](macro@crate::symbol::Token).
 ///
 /// # Examples
 ///
@@ -340,8 +413,9 @@ pub use crate::_Symbol as Symbol;
 
 /// A [`Symbol!`] that remembers where it was matched.
 ///
-/// `Token![S => x]` is [`WithSpan`](crate::span::WithSpan)`<Symbol!(x), S>`, so it parses exactly
-/// what `Symbol!(x)` parses and additionally stores a span of type `S`. Use it when a node needs to
+/// `Token![S => +]` is [`WithSpan`](crate::span::WithSpan)`<Symbol!(+), S>`, so it parses what
+/// `Symbol!(+)` parses and additionally stores a span of type `S`. A token that ends in a letter, a
+/// digit or `_` also has to end a word; see [Whole words](#whole-words). Use it when a node needs to
 /// report a position; use [`Symbol!`] when it does not.
 ///
 /// The span type comes first, before `=>`. Leaving it a type parameter keeps the node reusable
@@ -365,6 +439,46 @@ pub use crate::_Symbol as Symbol;
 ///
 /// The token is spelled the same way as in [`Symbol!`]: an identifier, a punctuation character, a
 /// number, or a character literal.
+///
+/// # Whole words
+///
+/// A token that ends in a letter, a digit or `_` (an identifier, a number, or a character literal
+/// such as `'r'`) matches only a whole word: after its characters, the next one must not be a
+/// letter, a digit or `_`. So `Token![S => ADD]` does not match the front of `ADDI`, and an enum of
+/// `ADD` and `ADDI` parses either one in any variant order. End of input, a space, or punctuation
+/// passes. The check only looks at the next character; it consumes nothing. Such a token is
+/// `WithSpan<`[`WordEnd`]`<Symbol!(..)>, S>`, which reports a failed check as
+/// [`ParseError::Spacing`].
+///
+/// A token that ends in punctuation, like `Token![S => ->]` or `Token![S => +]`, has no check, so
+/// `->` still parses as `-` then `>`. Only the last character decides: `Token![S => r 0]` matches
+/// `r0` and not `r01`. On a token source a word is already one `Ident` atom, so the check is not
+/// needed there.
+///
+/// [`Symbol!`] matches the characters only. To glue a letter to what follows it, like the `r` in
+/// `r0`, use `WithSpan<Symbol![r], S>` or `WithSpan<Char!(r), S>` instead of `Token![S => r]`:
+///
+/// ```
+/// # use syan::parse::Parse;
+/// # use syan::span::WithSpan;
+/// # use syan::symbol::{Symbol, Token};
+/// type Span = syan::source::string::Span;
+///
+/// #[derive(Parse)]
+/// struct Reg<S> {
+///     r: WithSpan<Symbol![r], S>,
+///     #[joint]
+///     n: syan_literal::Integer,
+/// }
+///
+/// let r: Reg<Span> = Parse::parse("r0").unwrap();
+/// assert_eq!(r.n.value, "0");
+///
+/// let add: Result<Token![Span => ADD], _> = Parse::parse("ADDI");
+/// assert!(add.is_err());
+/// ```
+///
+/// [`ParseError::Spacing`]: crate::error::ParseError::Spacing
 ///
 /// # Deriving on a node that uses it
 ///

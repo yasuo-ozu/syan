@@ -109,6 +109,14 @@ pub fn symbol(input: TokenStream1) -> TokenStream1 {
     symbol::symbol(args).into()
 }
 
+/// The slot of `Token!`: the `symbol!` type, wrapped in `WordEnd` if the token ends in a word char.
+#[proc_macro_error]
+#[proc_macro]
+pub fn token(input: TokenStream1) -> TokenStream1 {
+    let args = parse_macro_input!(input as symbol::SymbolArgs);
+    symbol::token(args).into()
+}
+
 /// Turn a module of mutually-recursive AST types (a *cycle*) into **natural recursive public types**
 /// whose circular trait obligations are broken by the external
 /// [`decycle`](https://docs.rs/decycle) crate.

@@ -84,6 +84,10 @@ Sequencing is the field order. Everything else is a type you put in a field.
 | `Attempt<T>` | `T`, rewinding the stream if it fails |
 
 `Token![Span => +]` names a punctuation or keyword token, carrying a span of your source's type.
+A `Token!` that ends in a letter, a digit or `_` matches only a whole word: `Token![S => ADD]`
+does not match the front of `ADDI`. `Symbol!` matches the characters only, so `Symbol![ADD]` does.
+To glue a token to what follows it, like the `r` in `r0`, use `WithSpan<Symbol![r], S>` or
+`WithSpan<Char!(r), S>`.
 
 ### Groups
 

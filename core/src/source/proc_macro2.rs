@@ -9,7 +9,7 @@ use crate::nested::group::{Group, GroupBrace, GroupBracket, GroupParen};
 use crate::parse::{unparse::Emitter, Parse, ParseStream, Tape, Unparse};
 use crate::span::WithSpan;
 use crate::symbol::chars as punct;
-use crate::symbol::Symbol;
+use crate::symbol::{Symbol, WordEnd};
 
 /// Wrapper around proc_macro2::Span that implements syan's Span trait
 #[derive(Clone, Debug, Default)]
@@ -220,6 +220,16 @@ impl<T: Default + core::fmt::Display> Unparse<proc_macro2::TokenTree> for Symbol
             sink.write_one(tt)?;
         }
         Ok(())
+    }
+}
+
+impl<T: Parse<proc_macro2::TokenTree>> Parse<proc_macro2::TokenTree> for WordEnd<T> {
+    type Error = T::Error;
+
+    fn parse_stream<__S: crate::parse::parse_stream::ParseStream<Atom = proc_macro2::TokenTree>>(
+        stream: &mut __S,
+    ) -> Result<Self, Self::Error> {
+        T::parse_stream(stream).map(WordEnd)
     }
 }
 
